@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>我的計畫｜全院教學研究計畫查詢系統</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+.pj{margin-bottom:18px}
+.pj h3{margin:4px 0 10px;font-size:18px}
+.dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:12px 0}
+.dl div{background:var(--p95);border-radius:12px;padding:10px 14px;font-size:13.5px}
+.dl b{display:block;font-size:15px}
+.bar{height:8px;background:#eee4da;border-radius:99px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--p40)}
+</style></head><body>
+<header class="top"><div class="in">
+  <a class="brand" href="pi.html">我的教學改進計畫</a>
+  <span class="who" id="who"></span>
+  <a class="btn" href="index.html">公開查詢</a>
+  <button type="button" id="pwBtn">變更密碼</button>
+  <button type="button" id="out">登出</button>
+</div></header>
+<main class="main">
+  <div class="banner info">申請計畫、上傳期中／展延／成果報告、與教學部留言等功能將陸續開放；目前請繼續使用原系統或洽教學部。</div>
+  <div class="card" style="margin-bottom:20px">
+    <form id="nf" class="row" style="align-items:flex-end">
+      <div style="flex:1;min-width:220px"><label for="nm" style="margin-top:0">通知信箱</label><input id="nm" type="email" placeholder="接收教學部通知的 email"></div>
+      <button class="btn" id="ns">儲存</button>
+    </form>
+    <div class="err" id="ne" role="alert"></div>
+  </div>
+  <div id="list"><div class="loading">載入中…</div></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="common.js"></script>
+<script>
+let ME;
+function due(label, s, isDone) {
+  if (isDone) return `<div>${label}<b><span class="pill ok">已繳交</span></b></div>`;
+  if (!s) return `<div>${label}<b class="muted">依作業要點</b></div>`;
+  const n = daysLeft(s);
+  const tag = n == null ? '' : n < 0 ? `<span class="pill bad">逾期 ${-n} 天</span>` : n <= 30 ? `<span class="pill warn">剩 ${n} 天</span>` : '';
+  return `<div>${label}<b>${esc(s)} ${tag}</b></div>`;
+}
+async function financeBlock(code) {
+  const [{ data: f }, { data: items }, { data: claims }] = await Promise.all([
+    sb.from('finance').select('approved').eq('project_code', code).maybeSingle(),
+    sb.from('finance_items').select('name,price,qty').eq('project_code', code).order('sort'),
+    sb.rpc('pi_finance_claims', { p_code: code })
+  ]);
+  if (!f && !(items || []).length) return '';
+  const plan = (items || []).reduce((a, i) => a + i.price * i.qty, 0);
+  const used = (claims || []).reduce((a, c) => a + Number(c.amount), 0);
+  const cap = f?.approved || plan || 0, pct = cap ? Math.min(100, Math.round(used / cap * 100)) : 0;
+  return `<h4 style="margin:16px 0 6px">經費</h4>
+    <div class="dl"><div>核定<b>${money(f?.approved)} 元</b></div><div>編列<b>${money(plan)} 元</b></div><div>已核銷<b>${money(used)} 元</b></div><div>剩餘<b>${money(cap - used)} 元</b></div></div>
+    <div class="hint">使用率 ${pct}%</div><div class="bar" aria-hidden="true"><i style="width:${pct}%"></i></div>`;
+}
+(async () => {
+  ME = await whoAmI();
+  if (!ME || ME.kind !== 'pi') { location.href = 'login.html'; return; }
+  $('#who').textContent = `${ME.name}（${ME.emp}）`;
+  $('#out').onclick = logout;
+  $('#nm').value = ME.notify_mail || '';
+  $('#nf').onsubmit = async e => {
+    e.preventDefault(); $('#ne').textContent = '';
+    const v = $('#nm').value.trim();
+    if (v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { $('#ne').textContent = '信箱格式不正確'; return; }
+    const { error } = await sb.from('pi_roster').update({ notify_mail: v || null }).eq('emp', ME.emp);
+    if (error) $('#ne').textContent = errText(error); else toast('已儲存通知信箱');
+  };
+  $('#pwBtn').onclick = () => {
+    const d = openDialog(`<h3>變更密碼</h3><form id="cf"><label for="c1">新密碼</label><input id="c1" type="password" autocomplete="new-password">
+      <label for="c2">再輸入一次</label><input id="c2" type="password" autocomplete="new-password"><p class="hint">至少 8 碼，需同時包含英文與數字，不可包含員工代號。</p>
+      <div class="err" id="ce" role="alert"></div><div class="acts"><button type="button" class="btn ghost" id="cc">取消</button><button class="btn">儲存</button></div></form>`);
+    $('#cc', d).onclick = d.close;
+    $('#cf', d).onsubmit = async e => {
+      e.preventDefault(); const p = $('#c1', d).value;
+      if (p !== $('#c2', d).value) return $('#ce', d).textContent = '兩次輸入不一致';
+      if (p.length < 8 || !/[A-Za-z]/.test(p) || !/\d/.test(p) || p.toUpperCase().includes(ME.emp)) return $('#ce', d).textContent = '密碼至少 8 碼，需同時包含英文與數字，不可包含員工代號';
+      const { error } = await sb.auth.updateUser({ password: p });
+      if (error) return $('#ce', d).textContent = errText(error);
+      d.close(); toast('密碼已更新');
+    };
+  };
+  const { data, error } = await sb.from('projects').select('code,name,year,unit,pi_emp,co_pi_emps,start_roc,end_roc,interim_due,final_due,mid_done,final_done,ext').order('code', { ascending: false });
+  if (error) { $('#list').innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
+  if (!data.length) { $('#list').innerHTML = '<div class="card empty">目前沒有您主持或共同主持的計畫。</div>'; return; }
+  const blocks = await Promise.all(data.map(async p => `<article class="card pj">
+    <span class="muted">${esc(p.code)}・${esc(p.year || '')} 年度${p.pi_emp !== ME.emp ? '・<span class="pill">共同主持</span>' : ''}</span>
+    <h3>${esc(p.name)}</h3>
+    <div class="dl">
+      <div>執行期間<b>${esc(p.start_roc || '')} ～ ${esc(p.end_roc || '')}</b></div>
+      ${due('期中報告', p.interim_due, done(p.mid_done))}
+      ${due('成果報告', p.final_due, done(p.final_done))}
+      ${p.ext ? `<div>展延<b>${esc(p.ext)}</b></div>` : ''}
+    </div>
+    ${await financeBlock(p.code)}
+  </article>`));
+  $('#list').innerHTML = blocks.join('');
+})();
+</script></body></html>

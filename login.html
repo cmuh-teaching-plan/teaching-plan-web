@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登入｜全院教學研究計畫查詢系統</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+body{min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,var(--p95),var(--bg));padding:20px}
+body.staff{--accent:#2e1500;--accent-soft:#e8dccf}
+body{--accent:var(--p40);--accent-soft:var(--p90)}
+.wrap{width:100%;max-width:440px}
+.lc{background:#fff;border-radius:32px;box-shadow:var(--e3);padding:30px 26px}
+.org{font-size:12.5px;font-weight:700;color:var(--p40);background:var(--p90);display:inline-block;border-radius:999px;padding:5px 14px}
+h1{font-size:25px;line-height:1.35;margin:14px 0 18px}
+.search{display:flex;align-items:center;gap:16px;width:100%;border:0;border-radius:22px;background:var(--p40);color:#fff;padding:18px 20px;text-align:left;box-shadow:0 6px 16px rgba(138,84,0,.28);text-decoration:none}
+.search b{display:block;font-size:18px}.search span{font-size:13px;opacity:.92}.search .go{margin-left:auto;font-size:22px}
+.div{display:flex;align-items:center;gap:12px;margin:22px 0 16px;color:var(--onv);font-size:13px}.div:before,.div:after{content:"";flex:1;height:1px;background:var(--line)}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:#f4ebe2;border-radius:18px;padding:5px;gap:5px}
+.seg button{border:0;background:transparent;border-radius:14px;padding:12px 6px;font-weight:700;color:var(--onv);line-height:1.35}
+.seg button small{display:block;font-weight:400;font-size:11.5px;opacity:.8}
+.seg button[aria-selected=true]{background:#fff;color:var(--accent);box-shadow:0 1px 4px rgba(0,0,0,.14)}
+.role{margin:16px 0 0;padding:12px 14px;border-radius:14px;background:var(--accent-soft);font-size:13px;line-height:1.65}
+input{border-radius:16px;padding:13px 16px}
+input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.go-btn{margin-top:18px;width:100%;background:var(--accent);color:#fff;border:0;border-radius:16px;padding:15px;font-weight:700;font-size:16px}
+.link{background:none;border:0;color:var(--p40);text-decoration:underline;padding:0;font-size:13.5px}
+.foot{text-align:center;color:var(--onv);font-size:12px;margin-top:16px;line-height:1.7}
+.ok{color:var(--green);font-size:14px;margin-top:10px}
+</style></head><body>
+<div class="wrap"><div class="lc">
+  <span class="org">教學部｜師資培育中心</span>
+  <h1>全院教學研究計畫<br>查詢系統</h1>
+  <a class="search" href="index.html">
+    <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    <div><b>查詢歷年教學改進計畫</b><span>免登入・搜尋計畫、主持人、單位、進度</span></div><span class="go" aria-hidden="true">›</span>
+  </a>
+  <div class="div">計畫主持人、教學部人員請登入</div>
+  <div class="seg" role="tablist">
+    <button type="button" role="tab" data-k="pi" aria-selected="true">計畫主持人<small>申請、上傳、留言</small></button>
+    <button type="button" role="tab" data-k="staff" aria-selected="false">教學部人員<small>承辦、管理、主管</small></button>
+  </div>
+  <div class="role" id="role"></div>
+
+  <!-- 登入 -->
+  <form id="loginForm" novalidate>
+    <label for="emp">員工代號</label><input id="emp" autocomplete="username" autocapitalize="characters" required>
+    <label for="pw">密碼</label><input id="pw" type="password" autocomplete="current-password" required>
+    <div class="err" id="err" role="alert"></div>
+    <button class="go-btn" id="go" type="submit">登入</button>
+    <p class="hint" id="actHint" style="text-align:center;margin:14px 0 0">第一次使用？<button type="button" class="link" id="toAct">開通帳號</button></p>
+  </form>
+
+  <!-- 主持人開通 -->
+  <form id="actForm" novalidate hidden>
+    <p class="hint" style="margin:14px 0 0">請輸入員工代號、姓名與身分證後四碼驗證身分，並設定您的密碼。<br>連續錯誤 5 次會暫停 15 分鐘。</p>
+    <label for="aEmp">員工代號</label><input id="aEmp" autocapitalize="characters" required>
+    <label for="aName">姓名</label><input id="aName" autocomplete="name" required>
+    <label for="aL4">身分證後四碼</label><input id="aL4" maxlength="4" inputmode="text" autocomplete="off" required>
+    <label for="aPw">設定密碼</label><input id="aPw" type="password" autocomplete="new-password" required>
+    <label for="aPw2">再輸入一次密碼</label><input id="aPw2" type="password" autocomplete="new-password" required>
+    <p class="hint">密碼至少 8 碼，需同時包含英文與數字，不可包含員工代號或身分證後四碼。</p>
+    <div class="err" id="aErr" role="alert"></div><div class="ok" id="aOk" role="status"></div>
+    <button class="go-btn" id="aGo" type="submit">開通帳號</button>
+    <p class="hint" style="text-align:center;margin:14px 0 0"><button type="button" class="link" id="toLogin">返回登入</button></p>
+  </form>
+</div>
+<div class="foot">忘記密碼請洽教學部重設。<br>本系統所有登入與操作都會留下紀錄。</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="common.js"></script>
+<script>
+const TEXT = {
+  pi: '<b>計畫主持人：</b>查看自己的計畫與期限、經費使用情形；申請、上傳報告與留言功能將陸續開放。',
+  staff: '<b>教學部人員：</b>交接儀表板、計畫管理、人員帳號與操作紀錄。'
+};
+let kind = 'pi';
+function setKind(k) {
+  kind = k; document.body.classList.toggle('staff', k === 'staff');
+  $$('.seg button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.k === k)));
+  $('#role').innerHTML = TEXT[k]; $('#err').textContent = '';
+  $('#go').textContent = k === 'staff' ? '登入教學部後台' : '登入';
+  $('#actHint').hidden = k !== 'pi';
+  showAct(false);
+  history.replaceState(null, '', k === 'staff' ? '#staff' : '#');
+}
+function showAct(on) { $('#loginForm').hidden = on; $('#actForm').hidden = !on; (on ? $('#aEmp') : $('#emp')).focus(); }
+$$('.seg button').forEach(b => b.onclick = () => setKind(b.dataset.k));
+$('#toAct').onclick = () => showAct(true);
+$('#toLogin').onclick = () => showAct(false);
+
+$('#loginForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const emp = $('#emp').value.trim().toUpperCase(), pw = $('#pw').value;
+  $('#err').textContent = '';
+  if (!emp || !pw) { $('#err').textContent = '請輸入員工代號與密碼'; return; }
+  $('#go').disabled = true; $('#go').textContent = '登入中…';
+  try {
+    const { error } = await sb.auth.signInWithPassword({ email: loginEmail(kind, emp), password: pw });
+    if (error) throw error;
+    const me = await whoAmI();
+    if (kind === 'staff' && me?.kind !== 'staff') { await sb.auth.signOut(); throw new Error('此帳號不是啟用中的教學部人員'); }
+    if (kind === 'pi' && me?.kind !== 'pi') { await sb.auth.signOut(); throw new Error('此帳號已停用或尚未開通，請洽教學部'); }
+    location.href = kind === 'staff' ? 'staff.html' : 'pi.html';
+  } catch (er) {
+    $('#err').textContent = errText(er);
+  } finally {
+    $('#go').disabled = false; $('#go').textContent = kind === 'staff' ? '登入教學部後台' : '登入';
+  }
+};
+
+$('#actForm').onsubmit = async (e) => {
+  e.preventDefault();
+  $('#aErr').textContent = ''; $('#aOk').textContent = '';
+  const body = { emp: $('#aEmp').value.trim().toUpperCase(), name: $('#aName').value.trim(), last4: $('#aL4').value.trim().toUpperCase(), password: $('#aPw').value };
+  if (!body.emp || !body.name || body.last4.length !== 4) { $('#aErr').textContent = '請完整填寫員工代號、姓名與身分證後四碼'; return; }
+  if (body.password !== $('#aPw2').value) { $('#aErr').textContent = '兩次輸入的密碼不一致'; return; }
+  $('#aGo').disabled = true; $('#aGo').textContent = '開通中…';
+  try {
+    const { data, error } = await sb.functions.invoke('pi-activate', { body });
+    if (error) { let m = error.message; try { m = (await error.context.json()).error || m; } catch (x) {} throw new Error(m); }
+    $('#aOk').textContent = data.message || '開通完成';
+    $('#emp').value = body.emp; $('#pw').value = '';
+    setTimeout(() => showAct(false), 1500);
+  } catch (er) {
+    $('#aErr').textContent = errText(er);
+  } finally {
+    $('#aGo').disabled = false; $('#aGo').textContent = '開通帳號';
+  }
+};
+setKind(location.hash === '#staff' ? 'staff' : 'pi');
+</script></body></html>

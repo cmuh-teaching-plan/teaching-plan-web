@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>全院教學研究計畫查詢系統</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+/* 公開查詢頁：藍色配色（覆蓋共用的咖啡色） */
+:root{--nav:#243B53;--bg:#F0F4F8;--on:#102A43;--onv:#486581;--line:#D9E2EC;--acc:#243B53;--ink2:#3E4C59;
+  --c-total:#2680C2;--c-run:#C65D00;--c-done:#287A62;--c-award:#A0740B;--sky:#8FC7EA;--track:#E4E9EE}
+body{background:var(--bg);color:var(--on)}
+a{color:var(--acc)}
+:focus-visible{outline:3px solid #8FC7EA}
+input:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 3px #D6E6F5}
+.top{background:var(--nav)}
+.top .sub{font-size:12.5px;opacity:.85;font-weight:400}
+.top .in{padding:12px 32px}
+.top a.lnk{color:#fff;font-size:14px}
+.wrap{max-width:1200px;margin:0 auto;padding:26px 32px 48px}
+.wrap.narrow{max-width:960px}
+h1.pg{margin:0 0 4px;font-size:26px;line-height:1.4}
+.lead{margin:0 0 16px;color:var(--onv);font-size:15px}
+.box{background:#fff;border:1px solid var(--line);border-radius:18px}
+.back{font-size:14px;font-weight:700;text-decoration:none}
+/* 搜尋 */
+form.search{padding:16px;display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+form.search label{margin:0 0 6px;color:var(--on)}
+form.search .f{flex:1 1 140px}form.search .f.q{flex:3 1 320px;min-width:0}
+form.search input,form.search select{border-radius:10px;padding:11px 12px}
+.b2{min-height:44px;border-radius:10px;padding:0 18px;font-weight:700;border:1.5px solid var(--acc)}
+.b2.ghost{background:transparent;color:var(--acc)}.b2.fill{background:var(--acc);color:#fff}
+/* 精簡統計 */
+.strip{display:flex;flex-wrap:wrap;gap:12px;margin-top:14px;align-items:center}
+.strip .s{background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 18px;display:flex;align-items:baseline;gap:8px}
+.strip .s b{font-size:22px}.strip .s span{font-size:13.5px;color:var(--onv)}
+.n-total{color:var(--c-total)}.n-run{color:var(--c-run)}.n-done{color:var(--c-done)}.n-award{color:var(--c-award)}
+/* 卡片 */
+.rhead{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin:22px 0 12px}
+.rhead h2{margin:0;font-size:18px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px}
+@media (max-width:420px){.cards{grid-template-columns:1fr}}
+.pc{padding:18px 20px;display:flex;flex-direction:column;gap:10px}
+.pc .hd{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;color:var(--onv)}
+.pc h3{margin:0;font-size:16.5px;line-height:1.45}
+.pc .who{font-size:13.5px;color:var(--onv)}
+.pc .ft{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--line);padding-top:10px}
+.pc .ft b{font-size:13.5px}
+.pc .ft a{font-size:14px;font-weight:700}
+.pc .sum{font-size:13px;color:var(--ink2)}
+.st{border-radius:999px;padding:2px 10px;font-size:12.5px;font-weight:700;white-space:nowrap}
+.st.run{background:#FDF1DC;color:#6B4A0F}.st.done{background:#E3F1EC;color:#1E5C49}.st.late{background:#FBE4D6;color:#8A3B00}
+.aw{align-self:flex-start;border-radius:999px;padding:2px 10px;font-size:12.5px;font-weight:700;background:#FBF1D9;color:#6E4E00}
+.tm{border-radius:999px;padding:3px 12px;font-size:13px;font-weight:700;background:#E4E9EE;color:#334E68}
+/* 6 步驟 */
+ol.steps{list-style:none;margin:4px 0 0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px}
+ol.steps li{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center}
+.dot{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;border:2px solid #AAB4BE;background:#fff;color:#52606D}
+.dot.done{background:#2D9CDB;border-color:#2D9CDB;color:#fff}
+.dot.now{background:#FF8000;border-color:#E06F00;color:#1F1300}
+.dot.skip{border-style:dashed}
+ol.steps .lb{font-size:11.5px;line-height:1.3;color:var(--ink2)}
+/* 詳情頁的大步驟 */
+ol.big{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
+ol.big li{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px}
+ol.big .rail{display:flex;align-items:center;width:100%}
+ol.big .rail i{flex:1;height:3px;background:#D9E2EC}ol.big .rail i.on{background:#2D9CDB}ol.big .rail i.no{background:transparent}
+ol.big .dot{width:36px;height:36px;font-size:15px}
+ol.big b{font-size:14px}ol.big .sv{font-size:13px;font-weight:700}
+.sv.done{color:#1A6FA3}.sv.now{color:#B35400}.sv.skip,.sv.todo{color:#52606D}
+@media (max-width:640px){ol.big{grid-template-columns:repeat(3,1fr);row-gap:16px}ol.big .rail i{visibility:hidden}}
+.legend{display:flex;flex-wrap:wrap;gap:16px;margin-top:20px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;color:var(--ink2)}
+.legend span{display:flex;align-items:center;gap:6px}
+.legend .dot{width:16px;height:16px;font-size:10px}
+/* 詳情頁：三段色塊 */
+.sect{margin-bottom:16px;overflow:hidden}
+.sect>.sh{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 24px;border-left:6px solid}
+.sect>.sh h2{margin:0;font-size:17px}
+.sect>.sb{padding:20px 24px 22px}
+.sect.c1>.sh{background:#E6F0FA;border-color:#2680C2}.sect.c1>.sh h2{color:#1A4F80}
+.sect.c2>.sh{background:#E3F1EC;border-color:#287A62}.sect.c2>.sh h2{color:#1E5C49}
+.sect.c3>.sh{background:#FDF1DC;border-color:#D9822B}.sect.c3>.sh h2{color:#7A4300}
+.sect .sh button{min-height:40px;background:#fff;border:1.5px solid #B9741F;color:#7A4300;border-radius:10px;padding:0 14px;font-size:14px;font-weight:700}
+table.kv{width:100%;border-collapse:collapse;font-size:15px}
+table.kv th{width:140px;color:var(--onv);font-weight:500;background:none;position:static;font-size:15px;padding:10px 0}
+table.kv td{padding:10px 0}
+table.kv th,table.kv td{border-bottom:1px solid var(--line)}
+table.kv tr:last-child th,table.kv tr:last-child td{border-bottom:0}
+.txt h3{margin:0 0 4px;font-size:15px}
+.txt p{margin:0 0 14px;white-space:pre-wrap;font-size:15px;line-height:1.8;color:var(--ink2)}
+/* 統計頁 */
+.stats4{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.stats4 .box{padding:16px 20px}.stats4 b{display:block;font-size:30px;line-height:1.3}.stats4 span{font-size:14px;color:var(--onv)}
+.two{display:flex;flex-wrap:wrap;gap:14px;margin-top:14px}
+.two>section{padding:18px 20px}
+.two h2,.h2{margin:0 0 4px;font-size:16px}
+.two p.n{margin:0 0 14px;font-size:13px;color:var(--onv)}
+.yr{display:grid;grid-template-columns:72px 1fr 72px;align-items:center;gap:10px;margin-bottom:12px;font-size:14px}
+.bar{height:14px;background:var(--track);border-radius:99px;overflow:hidden;display:flex}
+.bar i{height:100%}
+.th{display:grid;grid-template-columns:168px 1fr 92px;align-items:center;gap:10px;margin-bottom:8px;font-size:13.5px}
+.th .bar{height:10px}.th .bar i{border-radius:99px}
+.th .lab{display:flex;align-items:center;gap:6px}.th .lab i{width:10px;height:10px;border-radius:3px;flex:none}
+@media (max-width:520px){.th{grid-template-columns:1fr 84px}.th .bar{grid-column:1/-1;grid-row:2}}
+.key{display:flex;gap:16px;font-size:13px;color:var(--ink2);margin-top:4px}
+.key span{display:flex;align-items:center;gap:6px}.key i{width:12px;height:12px;border-radius:3px}
+.awards{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}
+.awc{border-top:4px solid #D4A72C;padding:16px 20px;display:flex;gap:14px}
+.awc .medal{font-size:40px;line-height:1}
+.awc .bd{display:flex;flex-direction:column;gap:6px;min-width:0}
+.awc h3{margin:0;font-size:16px;line-height:1.45}
+.awc .m{font-size:13.5px;color:var(--onv)}
+.awc a{font-size:14px;font-weight:700}
+h2.sec{margin:28px 0 12px;font-size:18px}
+.ph{border:1px dashed #AAB4BE;border-radius:16px;padding:20px;font-size:14.5px;color:var(--onv);background:#fff}
+@media (max-width:640px){.wrap{padding:18px 16px 40px}.top .in{padding:10px 16px}.sect>.sh,.sect>.sb{padding-left:16px;padding-right:16px}}
+</style></head><body>
+<header class="top"><div class="in">
+  <a class="brand" href="#/">全院教學研究計畫查詢系統<br><span class="sub">歷年計畫資訊與執行成果公開查詢</span></a>
+  <a class="lnk" id="navlink" href="#/stats">統計與成果專區</a>
+  <a class="btn" href="login.html">登入</a>
+</div></header>
+<div id="app"><div class="loading">載入中…</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="common.js"></script>
+<script>
+let ALL = [];
+const LABELS = ['申請', '核定', '期中報告', '展延', '成果報告', '結案'];
+const STATE = { done: '已完成', now: '進行中', skip: '不適用', todo: '未開始' };
+const THEME_COLOR = {
+  'AI／數位／虛擬教學': '#2680C2', 'CBME／能力評核': '#287A62', '臨床技能／臨床推理': '#D9822B',
+  '臨床教師培育': '#8E5BB5', '跨領域／全人照護／病安': '#C2417A', '學術寫作／研究能力': '#2E8C8C', '待分類': '#9AA5B1'
+};
+const themeColor = (t) => THEME_COLOR[t] || '#627D98';
+const yes = (v) => done(v);
+const today = () => { const t = new Date(); t.setHours(0, 0, 0, 0); return t; };
+
+// 從資料推算 6 個步驟的狀態
+function steps(p) {
+  const r = p.detail?.reports || {};
+  const mid = yes(p.mid_done) || !!r.interim;
+  const fin = yes(p.final_done);
+  const finRep = fin || !!r.final;
+  const ext = !!(p.ext || r.ext);
+  const started = !rocDate(p.start_roc) || rocDate(p.start_roc) <= today();
+  const st = ['done', 'done',
+    mid ? 'done' : 'todo',
+    ext ? 'done' : (mid || finRep ? 'skip' : 'todo'),
+    finRep ? 'done' : 'todo',
+    fin ? 'done' : 'todo'];
+  if (!fin && started) { const i = st.indexOf('todo'); if (i >= 0) st[i] = 'now'; }
+  return st;
+}
+// 實際結束日（有展延時取展延迄日）
+function endDate(p) {
+  const m = /～\s*(\d{2,3}\/\d{1,2}\/\d{1,2})/.exec(p.ext || '');
+  return rocDate(m ? m[1] : p.end_roc);
+}
+function status(p) {
+  if (yes(p.final_done)) return ['已結案', 'done'];
+  const e = endDate(p);
+  if (e && e < today()) return ['待結案', 'late'];
+  return ['執行中', 'run'];
+}
+function summary(st) {
+  const n = (k) => st.filter(x => x === k).length;
+  const out = [`已完成 ${n('done')}`];
+  if (n('now')) out.push(`進行中 ${n('now')}`);
+  if (n('skip')) out.push(`不適用 ${n('skip')}`);
+  if (n('todo')) out.push(`未開始 ${n('todo')}`);
+  return out.join('｜');
+}
+const mark = (s, i) => s === 'done' ? '✓' : s === 'skip' ? '–' : String(i + 1);
+const awardPill = (a) => a ? `<span class="aw">🏅 教學創新競賽・${esc(a)}</span>` : '';
+
+function nowText(p, st) {
+  if (yes(p.final_done)) return '計畫已結案';
+  const i = st.indexOf('now');
+  return i >= 0 ? `目前階段：${LABELS[i]}` : '尚未開始執行';
+}
+
+/* ---------- 第一層：查詢首頁 ---------- */
+let F = { q: '', y: '', t: '', s: '' };
+function card(p) {
+  const st = steps(p), [s, c] = status(p);
+  return `<article class="box pc">
+    <div class="hd"><span>${esc(p.code)}｜${esc(p.year || '')} 年度</span><span class="st ${c}">${s}</span></div>
+    <h3>${esc(p.name)}</h3>
+    <div class="who">計畫主持人：${esc(p.pi_name || '—')}<br>執行單位：${esc(p.unit || '—')}</div>
+    ${awardPill(p.award)}
+    <ol class="steps" aria-label="計畫執行進度">${st.map((x, i) => `<li><span class="dot ${x}" aria-hidden="true">${mark(x, i)}</span><span class="lb">${LABELS[i]}<span class="sr">：${STATE[x]}</span></span></li>`).join('')}</ol>
+    <div class="sum">${summary(st)}</div>
+    <div class="ft"><b>${nowText(p, st)}</b><a href="#/p/${encodeURIComponent(p.code)}">查看計畫詳情 →</a></div>
+  </article>`;
+}
+function counts() {
+  const years = [...new Set(ALL.map(p => p.year).filter(Boolean))].sort();
+  const latest = years[years.length - 1];
+  return {
+    years, latest,
+    total: ALL.length,
+    running: ALL.filter(p => p.year === latest && !yes(p.final_done)).length,
+    closed: ALL.filter(p => yes(p.final_done)).length,
+    awards: ALL.filter(p => p.award).length
+  };
+}
+function viewHome() {
+  const c = counts();
+  const themes = [...new Set(ALL.map(p => p.theme).filter(Boolean))].sort();
+  const opt = (v, sel) => `<option${v === sel ? ' selected' : ''}>${esc(v)}</option>`;
+  $('#app').innerHTML = `<div class="wrap">
+    <h1 class="pg">歷年教學改進計畫</h1>
+    <p class="lead">查詢計畫名稱、主持人、執行單位及計畫主題</p>
+    <form class="box search" id="sf" role="search">
+      <div class="f q"><label for="q">關鍵字</label><input id="q" type="search" value="${esc(F.q)}" placeholder="輸入計畫名稱、主持人、單位或關鍵字"></div>
+      <div class="f"><label for="fy">年度</label><select id="fy"><option value="">全部年度</option>${c.years.slice().reverse().map(y => opt(y, F.y)).join('')}</select></div>
+      <div class="f"><label for="ft">計畫主題</label><select id="ft"><option value="">全部主題</option>${themes.map(t => opt(t, F.t)).join('')}</select></div>
+      <div class="f"><label for="fs">執行進度</label><select id="fs">
+        <option value="">全部進度</option>
+        <option value="run"${F.s === 'run' ? ' selected' : ''}>執行中</option>
+        <option value="late"${F.s === 'late' ? ' selected' : ''}>待結案</option>
+        <option value="done"${F.s === 'done' ? ' selected' : ''}>已結案</option>
+        <option value="award"${F.s === 'award' ? ' selected' : ''}>獲獎計畫</option></select></div>
+      <div class="row" style="gap:8px"><button type="reset" class="b2 ghost">清除條件</button><button type="submit" class="b2 fill">搜尋</button></div>
+    </form>
+    <div class="strip">
+      <div class="s"><b class="n-total">${c.total}</b><span>計畫總數</span></div>
+      <div class="s"><b class="n-run">${c.running}</b><span>${esc(c.latest || '')} 年度執行中</span></div>
+      <div class="s"><b class="n-done">${c.closed}</b><span>已結案</span></div>
+      <a href="#/stats" style="font-size:14px;font-weight:700">查看統計與成果 →</a>
+    </div>
+    <div class="rhead"><h2>查詢結果</h2><span class="muted" id="count" role="status" style="font-size:14px"></span></div>
+    <div class="cards" id="list"></div>
+  </div>`;
+  const read = () => { F = { q: $('#q').value.trim(), y: $('#fy').value, t: $('#ft').value, s: $('#fs').value }; renderList(); };
+  $('#sf').addEventListener('submit', (e) => { e.preventDefault(); read(); });
+  $('#sf').addEventListener('reset', () => setTimeout(read, 0));
+  ['#fy', '#ft', '#fs'].forEach(s => $(s).addEventListener('change', read));
+  $('#q').addEventListener('input', read);
+  renderList();
+}
+function renderList() {
+  const q = F.q.toLowerCase();
+  const rows = ALL.filter(p => {
+    if (F.y && p.year !== F.y) return false;
+    if (F.t && p.theme !== F.t) return false;
+    if (F.s === 'award' ? !p.award : (F.s && status(p)[1] !== F.s)) return false;
+    if (q) {
+      const hay = [p.code, p.name, p.pi_name, p.unit, p.theme, p.category, p.abstract, ...(p.detail?.keywords || [])].join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  $('#count').textContent = `共 ${rows.length} 件計畫・依年度新到舊排列`;
+  $('#list').innerHTML = rows.length ? rows.map(card).join('') : '<div class="empty">找不到符合條件的計畫，可按「清除條件」重新查詢</div>';
+}
+
+/* ---------- 第二層：計畫詳情 ---------- */
+let openText = true;
+function viewDetail(code) {
+  const p = ALL.find(x => x.code === code);
+  if (!p) { $('#app').innerHTML = `<div class="wrap"><a class="back" href="#/">← 回到查詢結果</a><div class="empty">查無此計畫</div></div>`; return; }
+  const st = steps(p), [s, c] = status(p);
+  const reached = (x) => x === 'done' || x === 'skip';
+  const secs = (p.detail?.content_sections || []).filter(x => x && (x.body || '').trim());
+  const hasText = p.abstract || secs.length;
+  const rp = p.detail?.reports || {};
+  const ni = st.indexOf('now');
+  $('#app').innerHTML = `<div class="wrap narrow">
+    <a class="back" href="#/">← 回到查詢結果</a>
+    <div style="margin:14px 0 22px">
+      <p class="muted" style="margin:0;font-size:14px">${esc(p.code)}｜${esc(p.year || '')} 年度</p>
+      <h1 class="pg" style="margin:6px 0 10px">${esc(p.name)}</h1>
+      <div class="row" style="gap:8px"><span class="st ${c}" style="font-size:13px;padding:3px 12px">${s}</span>${p.theme ? `<span class="tm">${esc(p.theme)}</span>` : ''}${p.award ? `<span class="aw" style="font-size:13px;padding:3px 12px">🏅 教學創新競賽・${esc(p.award)}</span>` : ''}</div>
+    </div>
+
+    <section class="box sect c1" aria-labelledby="h1s">
+      <div class="sh"><h2 id="h1s">① 計畫執行歷程</h2></div>
+      <div class="sb">
+        <p style="margin:0 0 18px;font-size:14px;color:var(--ink2)">${summary(st)}${ni >= 0 ? `・目前階段：<b>${LABELS[ni]}</b>` : yes(p.final_done) ? '・<b>計畫已結案</b>' : ''}</p>
+        <ol class="big">${st.map((x, i) => `<li>
+          <div class="rail"><i class="${i === 0 ? 'no' : reached(st[i - 1]) ? 'on' : ''}"></i><span class="dot ${x}" aria-hidden="true">${mark(x, i)}</span><i class="${i === 5 ? 'no' : reached(x) ? 'on' : ''}"></i></div>
+          <b>${i + 1}. ${LABELS[i]}</b><span class="sv ${x}">${STATE[x]}</span></li>`).join('')}</ol>
+        <div class="legend">
+          <span><span class="dot done">✓</span>已完成</span><span><span class="dot now"></span>進行中</span>
+          <span><span class="dot skip"></span>不適用（未申請展延）</span><span><span class="dot"></span>未開始</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="box sect c2" aria-labelledby="h2s">
+      <div class="sh"><h2 id="h2s">② 計畫基本資料</h2></div>
+      <div class="sb"><table class="kv"><tbody>
+        <tr><th scope="row">計畫主持人</th><td>${esc(p.pi_name || '—')}</td></tr>
+        <tr><th scope="row">執行單位</th><td>${esc(p.unit || '—')}</td></tr>
+        <tr><th scope="row">執行期間</th><td>${esc(p.start_roc || '—')} ～ ${esc(p.end_roc || '—')}${p.ext ? `<br><span class="muted">展延：${esc(p.ext)}</span>` : ''}</td></tr>
+        <tr><th scope="row">計畫主題</th><td>${esc(p.theme || '—')}${p.category ? `／${esc(p.category)}` : ''}</td></tr>
+        <tr><th scope="row">報告繳交</th><td>期中報告 ${rp.interim || yes(p.mid_done) ? '已繳' : '未繳'}・成果報告 ${rp.final || yes(p.final_done) ? '已繳' : '未繳'}</td></tr>
+        <tr><th scope="row">投稿／發表</th><td class="muted">尚無紀錄</td></tr>
+      </tbody></table></div>
+    </section>
+
+    <section class="box sect c3" aria-labelledby="h3s">
+      <div class="sh"><h2 id="h3s">③ 計畫摘要與成果</h2>${hasText ? `<button type="button" id="tg" aria-expanded="${openText}" aria-controls="txt">${openText ? '收合內容' : '展開內容'}</button>` : ''}</div>
+      <div class="sb txt" id="txt"${openText ? '' : ' hidden'}>
+        ${hasText ? '' : '<p class="muted" style="margin:0">尚未提供摘要內容</p>'}
+        ${p.abstract ? `<h3>摘要</h3><p>${esc(p.abstract)}</p>` : ''}
+        ${secs.map(x => `<h3>${esc(x.title || '')}</h3><p>${esc(x.body)}</p>`).join('')}
+      </div>
+    </section>
+  </div>`;
+  const tg = $('#tg');
+  if (tg) tg.onclick = () => { openText = !openText; $('#txt').hidden = !openText; tg.textContent = openText ? '收合內容' : '展開內容'; tg.setAttribute('aria-expanded', openText); };
+}
+
+/* ---------- 第三層：統計與成果 ---------- */
+function viewStats() {
+  const c = counts();
+  const pct = (n, d) => d ? Math.round(n / d * 100) + '%' : '0%';
+  const byYear = c.years.map(y => { const r = ALL.filter(p => p.year === y); return { y, n: r.length, closed: r.filter(p => yes(p.final_done)).length }; });
+  const max = Math.max(1, ...byYear.map(x => x.n));
+  const tmap = {};
+  ALL.forEach(p => { const t = p.theme || '待分類'; tmap[t] = (tmap[t] || 0) + 1; });
+  const themes = Object.entries(tmap).sort((a, b) => (a[0] === '待分類') - (b[0] === '待分類') || b[1] - a[1]);
+  const RANK = { '特優': 0, '優選': 1, '佳作': 2 };
+  const awards = ALL.filter(p => p.award).sort((a, b) => (b.year || '').localeCompare(a.year || '') || (RANK[a.award] ?? 9) - (RANK[b.award] ?? 9));
+  const yr0 = c.years[0], yr1 = c.years[c.years.length - 1];
+  $('#app').innerHTML = `<div class="wrap">
+    <a class="back" href="#/">← 回到計畫查詢</a>
+    <h1 class="pg" style="margin-top:10px">統計與成果專區</h1>
+    <p class="lead" style="margin-bottom:20px">${esc(yr0 || '')}${yr1 && yr1 !== yr0 ? '–' + esc(yr1) : ''} 年度全院教學改進計畫的件數、主題與獲獎成果。資料依系統登錄內容即時計算。</p>
+    <div class="stats4">
+      <div class="box"><b class="n-total">${c.total}</b><span>計畫總數</span></div>
+      <div class="box"><b class="n-run">${c.running}</b><span>${esc(c.latest || '')} 年度執行中</span></div>
+      <div class="box"><b class="n-done">${c.closed}</b><span>已結案</span></div>
+      <div class="box"><b class="n-award">${c.awards}</b><span>教學創新競賽獲獎</span></div>
+    </div>
+    <div class="two">
+      <section class="box" style="flex:1 1 360px">
+        <h2>各年度件數</h2><p class="n">已結案／全部件數</p>
+        ${byYear.map(x => `<div class="yr"><span>${esc(x.y)} 年度</span>
+          <span class="bar" role="img" aria-label="${esc(x.y)} 年度 ${x.n} 件，已結案 ${x.closed} 件"><i style="width:${x.closed / max * 100}%;background:var(--c-done)"></i><i style="width:${(x.n - x.closed) / max * 100}%;background:var(--sky)"></i></span>
+          <b style="text-align:right">${x.closed}／${x.n} 件</b></div>`).join('')}
+        <div class="key"><span><i style="background:var(--c-done)"></i>已結案</span><span><i style="background:var(--sky)"></i>未結案</span></div>
+      </section>
+      <section class="box" style="flex:1 1 420px">
+        <h2>主題分布</h2><p class="n">占全部 ${c.total} 件計畫的比例</p>
+        ${themes.map(([t, n]) => `<div class="th"><span class="lab"><i style="background:${themeColor(t)}"></i>${esc(t)}</span>
+          <span class="bar" aria-hidden="true"><i style="width:${n / c.total * 100}%;background:${themeColor(t)}"></i></span>
+          <span style="text-align:right"><b>${n} 件</b>・${pct(n, c.total)}</span></div>`).join('')}
+      </section>
+    </div>
+    <h2 class="sec">獲獎成果</h2>
+    ${awards.length ? `<div class="awards">${awards.map(p => `<article class="box awc">
+      <span class="medal" aria-hidden="true">🏅</span>
+      <div class="bd"><span class="aw">${esc(p.year || '')} 年度・${esc(p.award)}</span>
+      <h3>${esc(p.name)}</h3><span class="m">${esc(p.pi_name || '')}｜${esc(p.unit || '')}</span>
+      <a href="#/p/${encodeURIComponent(p.code)}">查看計畫詳情 →</a></div></article>`).join('')}</div>` : '<div class="ph">目前尚無獲獎紀錄</div>'}
+    <h2 class="sec">投稿與發表</h2>
+    <div class="ph">計畫成果的投稿與發表紀錄，將由承辦人在後台登錄後列在這裡。</div>
+  </div>`;
+}
+
+/* ---------- 頁面切換 ---------- */
+function route() {
+  const h = location.hash || '#/';
+  const m = /^#\/p\/(.+)$/.exec(h);
+  $('#navlink').textContent = h.startsWith('#/stats') ? '計畫查詢' : '統計與成果專區';
+  $('#navlink').href = h.startsWith('#/stats') ? '#/' : '#/stats';
+  if (m) { openText = true; viewDetail(decodeURIComponent(m[1])); document.title = '計畫詳情｜全院教學研究計畫查詢系統'; }
+  else if (h.startsWith('#/stats')) { viewStats(); document.title = '統計與成果專區｜全院教學研究計畫查詢系統'; }
+  else { viewHome(); document.title = '全院教學研究計畫查詢系統'; }
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', route);
+
+(async () => {
+  const { data, error } = await sb.rpc('list_public_projects');
+  if (error) { $('#app').innerHTML = `<div class="wrap"><div class="empty">${esc(errText(error))}</div></div>`; return; }
+  ALL = data.sort((a, b) => (b.year || '').localeCompare(a.year || '') || a.code.localeCompare(b.code));
+  route();
+})();
+</script></body></html>

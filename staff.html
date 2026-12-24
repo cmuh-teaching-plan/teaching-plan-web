@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>教學部後台｜全院教學研究計畫查詢系統</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+.filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin:0 0 14px}
+@media (max-width:700px){.filters{grid-template-columns:1fr}}
+.kv{display:grid;grid-template-columns:120px 1fr;gap:8px 12px;font-size:14px}
+.kv dt{color:var(--onv)}.kv dd{margin:0}
+.g-dates{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.detail{font-size:12.5px;color:var(--onv);max-width:420px;word-break:break-all}
+</style></head><body>
+<header class="top"><div class="in">
+  <a class="brand" href="staff.html">教學部後台・教學改進計畫</a>
+  <span class="who" id="who"></span>
+  <a class="btn" href="index.html">公開查詢</a>
+  <button type="button" id="pwBtn">變更密碼</button>
+  <button type="button" id="out">登出</button>
+</div></header>
+<main class="main">
+  <div class="tabs" role="tablist">
+    <button role="tab" data-t="dash" aria-selected="true">交接儀表板</button>
+    <button role="tab" data-t="proj" aria-selected="false">計畫</button>
+    <button role="tab" data-t="staff" aria-selected="false">人員</button>
+    <button role="tab" data-t="audit" aria-selected="false">操作紀錄</button>
+  </div>
+  <section id="v-dash"></section>
+  <section id="v-proj" hidden></section>
+  <section id="v-staff" hidden></section>
+  <section id="v-audit" hidden></section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="common.js"></script>
+<script>
+let ME, STAFF = [], PROJ = [], SCORE_CTX = null;
+const staffName = id => { const s = STAFF.find(x => x.user_id === id); return s ? s.name + (s.active ? '' : '（已停用）') : '—'; };
+const isAdmin = () => ME.role === 'sysadmin';
+const canManage = () => ME.role === 'sysadmin' || ME.role === 'officer';
+
+/* ---------- 分頁切換 ---------- */
+const LOADERS = { dash: loadDash, proj: loadProj, staff: loadStaff, audit: loadAudit };
+function show(t) {
+  $$('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === t)));
+  Object.keys(LOADERS).forEach(k => $('#v-' + k).hidden = k !== t);
+  LOADERS[t]();
+  history.replaceState(null, '', '#' + t);
+}
+$$('.tabs button').forEach(b => b.onclick = () => show(b.dataset.t));
+
+/* ---------- 交接儀表板 ---------- */
+async function loadDash() {
+  const v = $('#v-dash'); v.innerHTML = '<div class="loading">載入中…</div>';
+  const [{ data: s, error }, { count: mine }] = await Promise.all([
+    sb.rpc('handover_summary'),
+    sb.from('projects').select('code', { count: 'exact', head: true }).eq('case_officer', ME.user.id)
+  ]);
+  if (error) { v.innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
+  const st = (n, label, cls) => `<div class="stat ${n > 0 ? cls : 'ok'}"><b>${n}</b><span>${label}</span></div>`;
+  v.innerHTML = `
+    ${s.sysadmin_warning ? `<div class="banner warn" role="alert"><b>目前只有 ${s.active_sysadmins} 位系統管理者。</b>為了在人員異動時仍能管理系統，請到「人員」新增第二位系統管理者。</div>` : ''}
+    ${s.projects_without_officer > 0 ? `<div class="banner warn" role="alert"><b>${s.projects_without_officer} 件計畫沒有啟用中的承辦人</b>（可能是原承辦人已停用）。系統管理者可到「人員」把計畫轉給新承辦人。</div>` : ''}
+    <h2 style="margin:0 0 12px;font-size:20px">需要處理的事項</h2>
+    <div class="grid g4">
+      ${st(s.pending_applications, '待審申請案', 'warn')}
+      ${st(s.pending_extensions, '待審展延', 'warn')}
+      ${st(s.overdue_interim, '期中報告逾期', 'alert')}
+      ${st(s.overdue_final, '成果報告逾期', 'alert')}
+      ${st(s.uploads_to_confirm, '上傳待確認收件', 'warn')}
+    </div>
+    <h2 style="margin:26px 0 12px;font-size:20px">交接狀態</h2>
+    <div class="grid g4">
+      <div class="stat"><b>${mine ?? 0}</b><span>我負責的計畫</span></div>
+      <div class="stat ${s.sysadmin_warning ? 'warn' : 'ok'}"><b>${s.active_sysadmins}</b><span>啟用中的系統管理者（建議至少 2 位）</span></div>
+      <div class="stat ${s.projects_without_officer ? 'alert' : 'ok'}"><b>${s.projects_without_officer}</b><span>沒有承辦人的計畫</span></div>
+    </div>
+    <p class="hint" style="margin-top:18px">新承辦人接手時：請系統管理者在「人員」新增帳號並轉移計畫；所有計畫、附件、留言與操作紀錄都會保留。</p>`;
+}
+
+/* ---------- 計畫 ---------- */
+async function loadProj() {
+  const v = $('#v-proj');
+  if (!PROJ.length) {
+    v.innerHTML = '<div class="loading">載入中…</div>';
+    const { data, error } = await sb.from('projects')
+      .select('code,name,year,unit,pi_name,pi_emp,start_roc,end_roc,interim_due,ext_due,final_due,mid_done,final_done,ext,ext_request,case_officer,budget,note,updated_at,detail')
+      .order('code', { ascending: false });
+    if (error) { v.innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
+    PROJ = data;
+  }
+  const years = [...new Set(PROJ.map(p => p.year).filter(Boolean))].sort().reverse();
+  v.innerHTML = `
+    <div class="filters">
+      <div><label class="sr" for="pq">搜尋</label><input id="pq" type="search" placeholder="搜尋編號、名稱、主持人、單位"></div>
+      <div><label class="sr" for="py">年度</label><select id="py"><option value="">全部年度</option>${years.map(y => `<option>${esc(y)}</option>`).join('')}</select></div>
+      <div><label class="sr" for="po">承辦人</label><select id="po"><option value="">全部承辦人</option>${STAFF.map(s => `<option value="${s.user_id}">${esc(s.name)}</option>`).join('')}</select></div>
+    </div>
+    <p class="muted" id="pc" role="status"></p>
+    <div class="tw"><table><thead><tr><th>編號</th><th>計畫名稱</th><th>主持人</th><th>執行期間</th><th>期中</th><th>成果</th><th>審查分數</th><th>承辦人</th></tr></thead><tbody id="pt"></tbody></table></div>`;
+  const draw = () => {
+    const q = $('#pq').value.trim().toLowerCase(), y = $('#py').value, o = $('#po').value;
+    const rows = PROJ.filter(p => (!y || p.year === y) && (!o || p.case_officer === o) &&
+      (!q || [p.code, p.name, p.pi_name, p.pi_emp, p.unit].join(' ').toLowerCase().includes(q)));
+    $('#pc').textContent = `共 ${rows.length} 件`;
+    $('#pt').innerHTML = rows.map(p => `<tr class="click" tabindex="0" data-code="${esc(p.code)}">
+      <td>${esc(p.code)}</td><td>${esc(p.name)}</td><td>${esc(p.pi_name || '')}<br><span class="muted">${esc(p.pi_emp || '')}</span></td>
+      <td>${esc(p.start_roc || '')}～${esc(p.end_roc || '')}${p.ext ? `<br><span class="pill warn">展延</span>` : ''}</td>
+      <td>${done(p.mid_done) ? '<span class="pill ok">已繳</span>' : '<span class="pill mute">未繳</span>'}</td>
+      <td>${done(p.final_done) ? '<span class="pill ok">已繳</span>' : '<span class="pill mute">未繳</span>'}</td>
+      <td>${p.detail?.score?.avg ?? '<span class="muted">—</span>'}</td>
+      <td>${esc(staffName(p.case_officer))}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">沒有符合條件的計畫</td></tr>';
+  };
+  ['#pq', '#py', '#po'].forEach(s => $(s).addEventListener('input', draw));
+  $('#pt').addEventListener('click', e => { const r = e.target.closest('tr[data-code]'); if (r) projDetail(r.dataset.code); });
+  $('#pt').addEventListener('keydown', e => { const r = e.target.closest('tr[data-code]'); if (r && e.key === 'Enter') projDetail(r.dataset.code); });
+  draw();
+}
+// 審查分數（僅教學部可見）：平均分、委員數，並與同年度通過案平均比較
+function scoreText(p) {
+  const sc = p.detail && p.detail.score;
+  if (!sc || sc.avg == null) return '<span class="muted">無資料</span>';
+  let s = `<b>${esc(sc.avg)}</b> 分（${esc(sc.n)} 位委員）`;
+  if (sc.extra && sc.extra.avg != null) s += `；複審 ${esc(sc.extra.avg)} 分（${esc(sc.extra.n)} 位）`;
+  const ctx = (SCORE_CTX || []).find(c => c.year === p.year);
+  if (ctx && ctx.ok) s += `<br><span class="muted">同年度通過案平均 ${esc(ctx.ok.avg)} 分（${esc(ctx.ok.min)}～${esc(ctx.ok.max)}，共 ${esc(ctx.ok.n)} 件）</span>`;
+  return s;
+}
+function projDetail(code) {
+  const p = PROJ.find(x => x.code === code);
+  const ro = !canManage();
+  const officers = STAFF.filter(s => s.active && s.role !== 'supervisor');
+  const d = openDialog(`
+    <p class="muted" style="margin:0">${esc(p.code)}・${esc(p.year || '')} 年度</p>
+    <h3>${esc(p.name)}</h3>
+    <dl class="kv" style="margin-top:14px">
+      <dt>主持人</dt><dd>${esc(p.pi_name || '')}（${esc(p.pi_emp || '')}）・${esc(p.unit || '')}</dd>
+      <dt>核定金額</dt><dd>${money(p.budget)} 元</dd>
+      <dt>審查分數</dt><dd>${scoreText(p)}</dd>
+      <dt>最後更新</dt><dd>${new Date(p.updated_at).toLocaleString('zh-TW')}</dd>
+    </dl>
+    <form id="ef" novalidate>
+      <h4 style="margin:20px 0 0">日期與期限</h4>
+      <div class="g-dates">
+        <div><label for="e1">執行起日</label><input id="e1" value="${esc(p.start_roc || '')}" placeholder="115/2/1" ${ro ? 'disabled' : ''}></div>
+        <div><label for="e2">執行迄日</label><input id="e2" value="${esc(p.end_roc || '')}" placeholder="115/12/31" ${ro ? 'disabled' : ''}></div>
+        <div><label for="e3">期中報告期限</label><input id="e3" value="${esc(p.interim_due || '')}" placeholder="留空＝依作業要點" ${ro ? 'disabled' : ''}></div>
+        <div><label for="e5">成果報告期限</label><input id="e5" value="${esc(p.final_due || '')}" placeholder="留空＝依作業要點" ${ro ? 'disabled' : ''}></div>
+      </div>
+      <label for="e4">目前承辦人</label>
+      <select id="e4" ${ro ? 'disabled' : ''}><option value="">（未指定）</option>${officers.map(s => `<option value="${s.user_id}" ${s.user_id === p.case_officer ? 'selected' : ''}>${esc(s.name)}（${ROLE_NAME[s.role]}）</option>`).join('')}</select>
+      <label for="er">修改原因<span class="muted">（調整任何日期時必填，會記錄在操作紀錄）</span></label>
+      <input id="er" ${ro ? 'disabled' : ''}>
+      <div class="err" id="ee" role="alert"></div>
+      <div class="acts"><button type="button" class="btn ghost" id="cl">關閉</button>${ro ? '' : '<button class="btn" id="sv">儲存</button>'}</div>
+    </form>`, { wide: true });
+  $('#cl', d).onclick = d.close;
+  if (ro) return;
+  $('#ef', d).onsubmit = async (e) => {
+    e.preventDefault();
+    const val = id => $(id, d).value.trim() || null;
+    const upd = { start_roc: val('#e1'), end_roc: val('#e2'), interim_due: val('#e3'), final_due: val('#e5'), case_officer: $('#e4', d).value || null };
+    const changed = Object.fromEntries(Object.entries(upd).filter(([k, v]) => (p[k] ?? null) !== v));
+    if (!Object.keys(changed).length) { d.close(); return; }
+    const dateChanged = ['start_roc', 'end_roc', 'interim_due', 'final_due'].some(k => k in changed);
+    if (dateChanged && !val('#er')) { $('#ee', d).textContent = '調整日期時必須填寫原因'; $('#er', d).focus(); return; }
+    changed.change_reason = val('#er');
+    $('#sv', d).disabled = true;
+    const { data, error } = await sb.from('projects').update(changed).eq('code', p.code).select().single();
+    $('#sv', d).disabled = false;
+    if (error) { $('#ee', d).textContent = errText(error); return; }
+    Object.assign(p, data); d.close(); toast('已儲存，並記錄在操作紀錄'); loadProj();
+  };
+}
+
+/* ---------- 人員 ---------- */
+async function refreshStaff() {
+  const { data } = await sb.from('staff').select('user_id,emp,name,role,active,created_at').order('created_at');
+  STAFF = data || [];
+}
+async function loadStaff() {
+  const v = $('#v-staff'); await refreshStaff();
+  const counts = {}; PROJ.forEach(p => counts[p.case_officer] = (counts[p.case_officer] || 0) + 1);
+  if (!PROJ.length) { const { data } = await sb.from('projects').select('case_officer'); (data || []).forEach(p => counts[p.case_officer] = (counts[p.case_officer] || 0) + 1); }
+  v.innerHTML = `
+    <div class="row" style="justify-content:space-between;margin-bottom:14px">
+      <p class="muted" style="margin:0">人員離任時請「停用」，不要刪除；歷史操作紀錄會保留。${isAdmin() ? '' : '（只有系統管理者可以修改人員）'}</p>
+      ${isAdmin() ? '<div class="row"><button class="btn ghost" id="mv">轉移承辦計畫</button><button class="btn" id="add">新增人員</button></div>' : ''}
+    </div>
+    <div class="tw"><table><thead><tr><th>員工代號</th><th>姓名</th><th>角色</th><th>負責計畫</th><th>狀態</th>${isAdmin() ? '<th>操作</th>' : ''}</tr></thead><tbody>
+    ${STAFF.map(s => `<tr><td>${esc(s.emp)}</td><td>${esc(s.name)}${s.user_id === ME.user.id ? ' <span class="pill">我</span>' : ''}</td><td>${ROLE_NAME[s.role]}</td>
+      <td>${counts[s.user_id] || 0} 件</td>
+      <td>${s.active ? '<span class="pill ok">啟用</span>' : '<span class="pill mute">已停用</span>'}</td>
+      ${isAdmin() ? `<td class="row">${s.user_id === ME.user.id ? '' : `<button class="btn small ${s.active ? 'danger' : ''}" data-act="toggle" data-id="${s.user_id}">${s.active ? '停用' : '恢復'}</button><button class="btn small ghost" data-act="reset" data-id="${s.user_id}">重設密碼</button>`}</td>` : ''}
+    </tr>`).join('')}</tbody></table></div>`;
+  if (!isAdmin()) return;
+  $('#add').onclick = addStaff;
+  $('#mv').onclick = moveProjects;
+  v.querySelector('tbody').onclick = async (e) => {
+    const b = e.target.closest('button[data-act]'); if (!b) return;
+    const s = STAFF.find(x => x.user_id === b.dataset.id);
+    if (b.dataset.act === 'toggle') {
+      const n = counts[s.user_id] || 0;
+      if (s.active && !confirm(`確定要停用「${s.name}」嗎？\n停用後此人無法登入，操作紀錄會保留。${n ? `\n\n此人目前負責 ${n} 件計畫，停用後請用「轉移承辦計畫」交給新承辦人。` : ''}`)) return;
+      const { error } = await sb.from('staff').update({ active: !s.active }).eq('user_id', s.user_id);
+      if (error) return toast(errText(error));
+      toast(s.active ? '已停用' : '已恢復'); loadStaff();
+    } else if (b.dataset.act === 'reset') {
+      const d = openDialog(`<h3>重設「${esc(s.name)}」的密碼</h3>
+        <form id="rf"><label for="rp">臨時密碼</label><input id="rp" type="text" autocomplete="off">
+        <p class="hint">至少 8 碼，含英文與數字。對方下次登入時必須改成自己的密碼。請當面或電話告知臨時密碼，不要用 email 傳送。</p>
+        <div class="err" id="re" role="alert"></div>
+        <div class="acts"><button type="button" class="btn ghost" id="rc">取消</button><button class="btn" id="rs">重設</button></div></form>`);
+      $('#rc', d).onclick = d.close;
+      $('#rf', d).onsubmit = async ev => {
+        ev.preventDefault();
+        const { error } = await callFn('staff-admin', { action: 'reset_staff', user_id: s.user_id, password: $('#rp', d).value });
+        if (error) { $('#re', d).textContent = error; return; }
+        d.close(); toast('已重設，請告知對方臨時密碼');
+      };
+    }
+  };
+}
+async function callFn(name, body) {
+  const { data, error } = await sb.functions.invoke(name, { body });
+  if (!error) return { data };
+  let m = error.message; try { m = (await error.context.json()).error || m; } catch (x) {}
+  return { error: errText(m) };
+}
+function addStaff() {
+  const d = openDialog(`<h3>新增教學部人員</h3>
+    <form id="af" novalidate>
+      <label for="ae">員工代號</label><input id="ae" autocapitalize="characters" required>
+      <label for="an">姓名</label><input id="an" required>
+      <label for="ar">角色</label><select id="ar"><option value="officer">承辦人</option><option value="sysadmin">系統管理者</option><option value="supervisor">主管（唯讀）</option></select>
+      <label for="ap">臨時密碼</label><input id="ap" type="text" autocomplete="off" required>
+      <p class="hint">對方用「員工代號＋臨時密碼」登入，第一次登入時必須改成自己的密碼。請當面或電話告知臨時密碼。</p>
+      <div class="err" id="aerr" role="alert"></div>
+      <div class="acts"><button type="button" class="btn ghost" id="ac">取消</button><button class="btn" id="as">新增</button></div>
+    </form>`);
+  $('#ac', d).onclick = d.close;
+  $('#af', d).onsubmit = async e => {
+    e.preventDefault(); $('#as', d).disabled = true;
+    const { error } = await callFn('staff-admin', { action: 'create_staff', emp: $('#ae', d).value.trim().toUpperCase(), name: $('#an', d).value.trim(), role: $('#ar', d).value, password: $('#ap', d).value });
+    $('#as', d).disabled = false;
+    if (error) { $('#aerr', d).textContent = error; return; }
+    d.close(); toast('已新增人員'); loadStaff();
+  };
+}
+function moveProjects() {
+  const opt = (list, withNone) => (withNone ? '<option value="none">（目前沒有承辦人的計畫）</option>' : '') + list.map(s => `<option value="${s.user_id}">${esc(s.name)}${s.active ? '' : '（已停用）'}</option>`).join('');
+  const d = openDialog(`<h3>轉移承辦計畫</h3>
+    <form id="mf"><p class="hint">把某位承辦人（例如離任人員）負責的所有計畫，一次轉給另一位承辦人。計畫資料、附件與紀錄都不會改變。</p>
+      <label for="mfm">原承辦人</label><select id="mfm">${opt(STAFF, true)}</select>
+      <label for="mto">新承辦人</label><select id="mto">${opt(STAFF.filter(s => s.active && s.role !== 'supervisor'))}</select>
+      <label for="mr">原因</label><input id="mr" placeholder="例：人員異動">
+      <div class="err" id="me" role="alert"></div>
+      <div class="acts"><button type="button" class="btn ghost" id="mc">取消</button><button class="btn" id="ms">轉移</button></div></form>`);
+  $('#mc', d).onclick = d.close;
+  $('#mf', d).onsubmit = async e => {
+    e.preventDefault();
+    const from = $('#mfm', d).value, to = $('#mto', d).value, reason = $('#mr', d).value.trim();
+    if (!reason) { $('#me', d).textContent = '請填寫原因'; return; }
+    if (from === to) { $('#me', d).textContent = '原承辦人與新承辦人相同'; return; }
+    const { data, error } = await sb.rpc('reassign_case_officer', { p_from: from === 'none' ? null : from, p_to: to, p_reason: reason });
+    if (error) { $('#me', d).textContent = errText(error); return; }
+    d.close(); PROJ = []; toast(`已轉移 ${data} 件計畫`); loadStaff();
+  };
+}
+
+/* ---------- 操作紀錄 ---------- */
+async function loadAudit() {
+  const v = $('#v-audit'); v.innerHTML = '<div class="loading">載入中…</div>';
+  const { data, error } = await sb.from('audit_log').select('at,actor_emp,actor_name,action,target,detail').order('id', { ascending: false }).limit(300);
+  if (error) { v.innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
+  v.innerHTML = `<div class="filters" style="grid-template-columns:1fr"><label class="sr" for="aq">搜尋</label><input id="aq" type="search" placeholder="搜尋人員、動作、對象"></div>
+    <p class="hint">顯示最近 300 筆。操作紀錄只能新增，任何人都無法修改或刪除。</p>
+    <div class="tw"><table><thead><tr><th>時間</th><th>人員</th><th>動作</th><th>對象</th><th>內容</th></tr></thead><tbody id="at"></tbody></table></div>`;
+  const fmt = x => x == null ? '' : typeof x === 'string' ? x : JSON.stringify(x);
+  const draw = () => {
+    const q = $('#aq').value.trim().toLowerCase();
+    $('#at').innerHTML = data.filter(a => !q || [a.actor_name, a.actor_emp, a.action, a.target, fmt(a.detail)].join(' ').toLowerCase().includes(q))
+      .map(a => `<tr><td>${new Date(a.at).toLocaleString('zh-TW')}</td><td>${esc(a.actor_name || '')}<br><span class="muted">${esc(a.actor_emp || '系統')}</span></td><td>${esc(a.action)}</td><td>${esc(a.target || '')}</td><td class="detail">${esc(fmt(a.detail))}</td></tr>`).join('');
+  };
+  $('#aq').addEventListener('input', draw); draw();
+}
+
+/* ---------- 變更密碼 ---------- */
+function changePw(forced) {
+  const d = openDialog(`<h3>${forced ? '請先設定您自己的密碼' : '變更密碼'}</h3>
+    ${forced ? '<p class="hint">您目前使用的是臨時密碼，請設定新密碼後再繼續。</p>' : ''}
+    <form id="cf"><label for="c1">新密碼</label><input id="c1" type="password" autocomplete="new-password">
+    <label for="c2">再輸入一次</label><input id="c2" type="password" autocomplete="new-password">
+    <p class="hint">至少 8 碼，需同時包含英文與數字，不可包含員工代號。</p>
+    <div class="err" id="ce" role="alert"></div>
+    <div class="acts">${forced ? '' : '<button type="button" class="btn ghost" id="cc">取消</button>'}<button class="btn" id="cs">儲存</button></div></form>`);
+  if (forced) { d.onclick = null; d.onkeydown = null; d.addEventListener('keydown', e => e.stopPropagation(), true); d.close = () => d.remove(); }
+  else $('#cc', d).onclick = d.close;
+  $('#cf', d).onsubmit = async e => {
+    e.preventDefault();
+    const p = $('#c1', d).value;
+    if (p !== $('#c2', d).value) { $('#ce', d).textContent = '兩次輸入不一致'; return; }
+    if (p.length < 8 || !/[A-Za-z]/.test(p) || !/\d/.test(p)) { $('#ce', d).textContent = '密碼至少 8 碼，需同時包含英文與數字'; return; }
+    if (p.toUpperCase().includes(ME.emp)) { $('#ce', d).textContent = '密碼不可包含員工代號'; return; }
+    const { error } = await sb.auth.updateUser({ password: p });
+    if (error) { $('#ce', d).textContent = errText(error); return; }
+    if (forced) { await callFn('staff-admin', { action: 'password_changed' }); await sb.auth.refreshSession(); }
+    d.remove(); toast('密碼已更新');
+  };
+}
+
+/* ---------- 啟動 ---------- */
+(async () => {
+  ME = await whoAmI();
+  if (!ME || ME.kind !== 'staff') { location.href = 'login.html#staff'; return; }
+  $('#who').textContent = `${ME.name}（${ROLE_NAME[ME.role]}）`;
+  $('#out').onclick = logout;
+  $('#pwBtn').onclick = () => changePw(false);
+  await refreshStaff();
+  const { data: ctx } = await sb.from('meta').select('value').eq('key', 'score_context').maybeSingle();
+  SCORE_CTX = ctx ? ctx.value : null;
+  const h = (location.hash || '#dash').slice(1);
+  show(h in LOADERS ? h : 'dash');
+  if (ME.user.app_metadata?.must_change_password) changePw(true);
+})();
+</script></body></html>
