@@ -8,6 +8,12 @@
 .kv{display:grid;grid-template-columns:120px 1fr;gap:8px 12px;font-size:14px}
 .kv dt{color:var(--onv)}.kv dd{margin:0}
 .g-dates{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.rsum{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 14px}
+.rsum .stat{padding:12px 18px}.rsum .stat b{font-size:24px}
+.drop{border:2px dashed var(--line);border-radius:16px;padding:22px;text-align:center;background:#fff;cursor:pointer}
+.drop.on{border-color:var(--p40);background:var(--p95)}
+.pv{max-height:46vh}
+td.bad{color:var(--red);font-weight:700}
 .detail{font-size:12.5px;color:var(--onv);max-width:420px;word-break:break-all}
 </style></head><body>
 <header class="top"><div class="in">
@@ -21,11 +27,13 @@
   <div class="tabs" role="tablist">
     <button role="tab" data-t="dash" aria-selected="true">交接儀表板</button>
     <button role="tab" data-t="proj" aria-selected="false">計畫</button>
+    <button role="tab" data-t="roster" aria-selected="false">主持人名冊</button>
     <button role="tab" data-t="staff" aria-selected="false">人員</button>
     <button role="tab" data-t="audit" aria-selected="false">操作紀錄</button>
   </div>
   <section id="v-dash"></section>
   <section id="v-proj" hidden></section>
+  <section id="v-roster" hidden></section>
   <section id="v-staff" hidden></section>
   <section id="v-audit" hidden></section>
 </main>
@@ -39,7 +47,7 @@ const isAdmin = () => ME.role === 'sysadmin';
 const canManage = () => ME.role === 'sysadmin' || ME.role === 'officer';
 
 /* ---------- 分頁切換 ---------- */
-const LOADERS = { dash: loadDash, proj: loadProj, staff: loadStaff, audit: loadAudit };
+const LOADERS = { dash: loadDash, proj: loadProj, roster: loadRoster, staff: loadStaff, audit: loadAudit };
 function show(t) {
   $$('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === t)));
   Object.keys(LOADERS).forEach(k => $('#v-' + k).hidden = k !== t);
@@ -264,6 +272,176 @@ function moveProjects() {
     const { data, error } = await sb.rpc('reassign_case_officer', { p_from: from === 'none' ? null : from, p_to: to, p_reason: reason });
     if (error) { $('#me', d).textContent = errText(error); return; }
     d.close(); PROJ = []; toast(`已轉移 ${data} 件計畫`); loadStaff();
+  };
+}
+
+
+/* ---------- 主持人名冊（後四碼匯入） ---------- */
+let ROSTER = [], RF = { q: '', f: '' };
+async function loadRoster() {
+  const v = $('#v-roster'); v.innerHTML = '<div class="loading">載入中…</div>';
+  const { data, error } = await sb.rpc('roster_overview');
+  if (error) { v.innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
+  ROSTER = data || [];
+  const n = ROSTER.length, l4 = ROSTER.filter(r => r.has_last4).length, act = ROSTER.filter(r => r.activated).length, lk = ROSTER.filter(r => r.locked).length;
+  v.innerHTML = `
+    <div class="row" style="justify-content:space-between;margin-bottom:14px">
+      <p class="muted" style="margin:0;max-width:720px">主持人用「員工代號＋姓名＋身分證後四碼」自行開通帳號。後四碼只存加密後的值，任何人（包含系統管理者）都看不到原本的數字。</p>
+      ${canManage() ? '<div class="row"><button class="btn ghost" id="tpl">下載匯入範本</button><button class="btn" id="imp">匯入名冊／後四碼</button></div>' : ''}
+    </div>
+    <div class="rsum">
+      <div class="stat"><b>${n}</b><span>名冊人數</span></div>
+      <div class="stat ${n - l4 ? 'warn' : 'ok'}"><b>${n - l4}</b><span>尚未設定後四碼（無法開通）</span></div>
+      <div class="stat ok"><b>${act}</b><span>已開通帳號</span></div>
+      <div class="stat ${lk ? 'alert' : 'ok'}"><b>${lk}</b><span>輸錯被暫停</span></div>
+    </div>
+    <div class="filters"><div><label class="sr" for="rq">搜尋</label><input id="rq" type="search" placeholder="搜尋員工代號或姓名" value="${esc(RF.q)}"></div>
+      <div><label class="sr" for="rf">篩選</label><select id="rf">
+        <option value="">全部</option><option value="nol4">尚未設定後四碼</option><option value="ready">可開通（已設定、未開通）</option>
+        <option value="act">已開通</option><option value="lock">輸錯被暫停</option></select></div><div></div></div>
+    <div class="tw"><table><thead><tr><th>員工代號</th><th>姓名</th><th>計畫數</th><th>身分證後四碼</th><th>帳號</th>${canManage() ? '<th>操作</th>' : ''}</tr></thead><tbody id="rt"></tbody></table></div>`;
+  $('#rf').value = RF.f;
+  const draw = () => {
+    RF = { q: $('#rq').value.trim().toLowerCase(), f: $('#rf').value };
+    const rows = ROSTER.filter(r => {
+      if (RF.q && !(r.emp.toLowerCase().includes(RF.q) || r.name.toLowerCase().includes(RF.q))) return false;
+      if (RF.f === 'nol4') return !r.has_last4;
+      if (RF.f === 'ready') return r.has_last4 && !r.activated;
+      if (RF.f === 'act') return r.activated;
+      if (RF.f === 'lock') return r.locked;
+      return true;
+    });
+    $('#rt').innerHTML = rows.length ? rows.map(r => `<tr>
+      <td>${esc(r.emp)}</td><td>${esc(r.name)}${r.active ? '' : ' <span class="pill mute">停用</span>'}</td><td>${r.project_count}</td>
+      <td>${r.has_last4 ? '<span class="pill ok">已設定</span>' : '<span class="pill warn">未設定</span>'}</td>
+      <td>${r.locked ? '<span class="pill bad">輸錯暫停中</span>' : r.activated ? `<span class="pill ok">已開通</span> <span class="muted" style="font-size:12px">${new Date(r.activated_at).toLocaleDateString('zh-TW')}</span>` : '<span class="pill mute">未開通</span>'}</td>
+      ${canManage() ? `<td class="row" style="gap:6px">
+        <button class="btn small ghost" data-act="l4" data-emp="${esc(r.emp)}">${r.has_last4 ? '更正後四碼' : '設定後四碼'}</button>
+        ${r.locked ? `<button class="btn small" data-act="unlock" data-emp="${esc(r.emp)}">解除暫停</button>` : ''}
+        ${r.activated ? `<button class="btn small danger" data-act="reset" data-emp="${esc(r.emp)}">重設帳號</button>` : ''}</td>` : ''}
+    </tr>`).join('') : `<tr><td colspan="6"><div class="empty">沒有符合的主持人</div></td></tr>`;
+  };
+  $('#rq').addEventListener('input', draw); $('#rf').addEventListener('change', draw); draw();
+  if (!canManage()) return;
+  $('#tpl').onclick = () => {
+    const blob = new Blob(['\ufeff員工代號,姓名,身分證後四碼\r\n'], { type: 'text/csv' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = '主持人名冊匯入範本.csv'; a.click();
+  };
+  $('#imp').onclick = importRoster;
+  $('#rt').onclick = async (e) => {
+    const b = e.target.closest('button[data-act]'); if (!b) return;
+    const r = ROSTER.find(x => x.emp === b.dataset.emp);
+    if (b.dataset.act === 'l4') setLast4(r);
+    else if (b.dataset.act === 'unlock') {
+      const { error } = await sb.rpc('unlock_pi', { p_emp: r.emp });
+      if (error) return toast(errText(error));
+      toast(`已解除「${r.name}」的暫停`); loadRoster();
+    } else if (b.dataset.act === 'reset') {
+      if (!confirm(`確定要重設「${r.name}」的帳號嗎？\n\n目前的登入帳號會撤銷，主持人需要用員工代號＋姓名＋身分證後四碼重新開通、設定新密碼。\n計畫、上傳檔案與留言都不受影響。`)) return;
+      const { data, error } = await callFn('staff-admin', { action: 'reset_pi', emp: r.emp });
+      if (error) return toast(error);
+      toast(data?.message || '已重設'); loadRoster();
+    }
+  };
+}
+
+// 身分證欄位 → 後四碼：可填完整身分證字號（只取最後 4 碼）或直接填 4 碼；Excel 吃掉的開頭 0 會補回
+function toLast4(v) {
+  let s = String(v ?? '').replace(/\s/g, '').toUpperCase();
+  if (!s) return { v: '' };
+  if (/^\d{1,3}$/.test(s)) return { v: s.padStart(4, '0'), note: '已補回開頭的 0' };
+  if (/^[A-Z][A-Z0-9]\d{8}$/.test(s)) return { v: s.slice(-4), note: '由完整字號取後 4 碼' };
+  if (/^[0-9A-Z]{4}$/.test(s)) return { v: s };
+  return { err: '後四碼格式錯誤' };
+}
+function parseRows(aoa) {
+  aoa = aoa.filter(r => r && r.some(c => String(c ?? '').trim() !== ''));
+  if (!aoa.length) return [];
+  const hd = aoa[0].map(c => String(c ?? '').replace(/\s/g, ''));
+  const find = (...ks) => hd.findIndex(h => ks.some(k => h.includes(k)));
+  let ce = find('員工代號', '員編', '工號', '職編', '代號'), cn = find('姓名', '名字'), ci = find('後四碼', '身分證', '身份證', 'ID');
+  let body = aoa;
+  if (ce >= 0 && cn >= 0) body = aoa.slice(1); else { ce = 0; cn = 1; ci = 2; }
+  return body.map((r, i) => {
+    const emp = String(r[ce] ?? '').trim().toUpperCase(), name = String(r[cn] ?? '').trim();
+    const l = ci >= 0 ? toLast4(r[ci]) : { v: '' };
+    let err = l.err || '';
+    if (!/^[A-Z]?\d{1,9}$/.test(emp)) err = err || '員工代號格式錯誤';
+    if (!name) err = err || '缺少姓名';
+    return { row: i + 1, emp, name, last4: l.v || '', note: l.note || '', err };
+  });
+}
+async function readFile(f) {
+  if (/\.(xlsx|xls)$/i.test(f.name)) {
+    if (!window.XLSX) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.onload = ok; s.onerror = () => no(new Error('無法載入 Excel 讀取元件，請改用 CSV 或直接貼上')); document.head.appendChild(s); });
+    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+    return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+  }
+  let t = await f.text();
+  if (t.includes('\ufffd')) t = new TextDecoder('big5').decode(await f.arrayBuffer());   // 舊版 Excel 存的 CSV
+  return textToAoa(t);
+}
+const textToAoa = (t) => t.replace(/^\ufeff/, '').split(/\r?\n/).map(l => l.split(l.includes('\t') ? '\t' : ',').map(c => c.replace(/^"|"$/g, '')));
+
+function importRoster() {
+  const d = openDialog(`<h3>匯入主持人名冊／身分證後四碼</h3>
+    <p class="hint">欄位：<b>員工代號、姓名、身分證後四碼</b>（第一列可放標題）。後四碼欄可填完整身分證字號，系統會在您的電腦上只取最後 4 碼再送出，完整字號不會上傳。<br>
+    已在名冊的人：姓名不同會更新；有填後四碼會覆蓋舊的；沒填則保留原本設定。</p>
+    <div class="drop" id="dz" tabindex="0" role="button">把 Excel（.xlsx）或 CSV 檔拖到這裡，或<b>點這裡選擇檔案</b><input type="file" id="fi" accept=".xlsx,.xls,.csv,.txt" hidden></div>
+    <label for="pt">或從 Excel 選取三欄後直接貼上</label><textarea id="pt" rows="4" placeholder="103620	陳志遠	1234"></textarea>
+    <div id="pv" style="margin-top:14px"></div>
+    <div class="err" id="ie" role="alert"></div>
+    <div class="acts"><button type="button" class="btn ghost" id="icc">取消</button><button class="btn" id="igo" disabled>確認匯入</button></div>`, { wide: true });
+  let rows = [];
+  const preview = () => {
+    const cur = Object.fromEntries(ROSTER.map(r => [r.emp, r]));
+    const ok = rows.filter(r => !r.err), bad = rows.length - ok.length;
+    const dup = new Set(); const seen = new Set();
+    ok.forEach(r => { if (seen.has(r.emp)) dup.add(r.emp); seen.add(r.emp); });
+    const what = r => { if (r.err) return ''; const c = cur[r.emp]; if (!c) return '新增' + (r.last4 ? '＋設定後四碼' : '');
+      const a = []; if (c.name !== r.name) a.push(`姓名改為「${esc(r.name)}」`); if (r.last4) a.push(c.has_last4 ? '覆蓋後四碼' : '設定後四碼'); return a.join('、') || '不變'; };
+    const noL4 = ok.filter(r => !r.last4 && !(cur[r.emp] && cur[r.emp].has_last4)).length;
+    $('#pv', d).innerHTML = rows.length ? `
+      <p style="margin:0 0 8px"><b>共 ${rows.length} 列</b>：可匯入 ${ok.length} 列${bad ? `，<span style="color:var(--red)">${bad} 列有問題會略過</span>` : ''}${noL4 ? `；其中 ${noL4} 位匯入後仍沒有後四碼，暫時無法開通` : ''}${dup.size ? `；<span style="color:var(--orange)">重複的員工代號：${[...dup].map(esc).join('、')}（以最後一列為準）</span>` : ''}</p>
+      <div class="tw pv"><table><thead><tr><th>列</th><th>員工代號</th><th>姓名</th><th>後四碼</th><th>會做什麼</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>${r.row}</td><td>${esc(r.emp)}</td><td>${esc(r.name)}</td><td>${r.last4 ? '****' + (r.note ? `<br><span class="muted" style="font-size:12px">${r.note}</span>` : '') : '<span class="muted">未提供</span>'}</td>
+        <td class="${r.err ? 'bad' : ''}">${r.err ? esc(r.err) + '（略過）' : what(r)}</td></tr>`).join('')}</tbody></table></div>` : '';
+    $('#igo', d).disabled = !ok.length;
+  };
+  const load = async (getAoa) => { $('#ie', d).textContent = ''; try { rows = parseRows(await getAoa()); preview(); } catch (e) { $('#ie', d).textContent = e.message; } };
+  const fi = $('#fi', d), dz = $('#dz', d);
+  dz.onclick = () => fi.click(); dz.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fi.click(); } };
+  fi.onchange = () => fi.files[0] && load(() => readFile(fi.files[0]));
+  dz.ondragover = e => { e.preventDefault(); dz.classList.add('on'); }; dz.ondragleave = () => dz.classList.remove('on');
+  dz.ondrop = e => { e.preventDefault(); dz.classList.remove('on'); const f = e.dataTransfer.files[0]; if (f) load(() => readFile(f)); };
+  $('#pt', d).oninput = () => load(async () => textToAoa($('#pt', d).value));
+  $('#icc', d).onclick = d.close;
+  $('#igo', d).onclick = async () => {
+    const ok = rows.filter(r => !r.err).map(r => ({ emp: r.emp, name: r.name, last4: r.last4 }));
+    $('#igo', d).disabled = true; $('#igo', d).textContent = '匯入中…';
+    const { data, error } = await sb.rpc('import_pi_roster', { p_rows: ok });
+    rows = []; $('#pt', d).value = ''; fi.value = '';     // 匯入後立刻清掉畫面上的資料
+    if (error) { $('#ie', d).textContent = errText(error); $('#igo', d).textContent = '確認匯入'; return; }
+    const sk = data.skipped || [];
+    $('#pv', d).innerHTML = `<div class="banner info"><b>匯入完成</b>：新增 ${data.added} 位、更新姓名 ${data.renamed} 位、設定後四碼 ${data.last4_set} 位、不變 ${data.unchanged} 位${sk.length ? `、略過 ${sk.length} 列（${sk.map(x => esc(x.emp || '第' + x.row + '列') + '：' + esc(x.reason)).join('；')}）` : ''}。<br>匯入的檔案含個資，請記得從電腦刪除。</div>`;
+    $('#igo', d).hidden = true; $('#icc', d).textContent = '關閉';
+    loadRoster();
+  };
+}
+function setLast4(r) {
+  const d = openDialog(`<h3>${r.has_last4 ? '更正' : '設定'}「${esc(r.name)}」的身分證後四碼</h3>
+    <form id="lf"><label for="lv">身分證後四碼</label><input id="lv" maxlength="10" autocomplete="off" inputmode="text">
+    <p class="hint">可填 4 碼，或完整身分證字號（只會送出最後 4 碼）。儲存後只保留加密值，之後無法再查看。${r.activated ? '<br>此人已開通帳號，更正後四碼不影響目前的登入。' : ''}</p>
+    <div class="err" id="le" role="alert"></div>
+    <div class="acts"><button type="button" class="btn ghost" id="lc">取消</button><button class="btn" id="ls">儲存</button></div></form>`);
+  $('#lc', d).onclick = d.close;
+  $('#lf', d).onsubmit = async e => {
+    e.preventDefault();
+    const l = toLast4($('#lv', d).value);
+    if (l.err || !l.v) { $('#le', d).textContent = '請輸入 4 碼英數字或完整身分證字號'; return; }
+    const { error } = await sb.rpc('set_pi_last4', { p_emp: r.emp, p_last4: l.v });
+    if (error) { $('#le', d).textContent = errText(error); return; }
+    d.close(); toast('已儲存'); loadRoster();
   };
 }
 
