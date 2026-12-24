@@ -15,7 +15,8 @@
 .pv{max-height:46vh}
 td.bad{color:var(--red);font-weight:700}
 .detail{font-size:12.5px;color:var(--onv);max-width:420px;word-break:break-all}
-</style></head><body>
+</style><link rel="stylesheet" href="theme.css">
+</head><body>
 <header class="top"><div class="in">
   <a class="brand" href="staff.html">教學部後台・教學改進計畫</a>
   <span class="who" id="who"></span>
@@ -26,13 +27,21 @@ td.bad{color:var(--red);font-weight:700}
 <main class="main">
   <div class="tabs" role="tablist">
     <button role="tab" data-t="dash" aria-selected="true">交接儀表板</button>
-    <button role="tab" data-t="proj" aria-selected="false">計畫</button>
+    <button role="tab" data-t="proj" aria-selected="false">計畫總覽</button>
+    <button role="tab" data-t="fin" aria-selected="false">經費管理</button>
+    <button role="tab" data-t="apps" aria-selected="false">申請案 <span class="badge" id="appBadge" hidden></span></button>
+    <button role="tab" data-t="score" aria-selected="false">審查分數</button>
+    <button role="tab" data-t="pub" aria-selected="false">投稿追蹤</button>
     <button role="tab" data-t="roster" aria-selected="false">主持人名冊</button>
     <button role="tab" data-t="staff" aria-selected="false">人員</button>
     <button role="tab" data-t="audit" aria-selected="false">操作紀錄</button>
   </div>
   <section id="v-dash"></section>
   <section id="v-proj" hidden></section>
+  <section id="v-fin" hidden></section>
+  <section id="v-apps" hidden></section>
+  <section id="v-score" hidden></section>
+  <section id="v-pub" hidden></section>
   <section id="v-roster" hidden></section>
   <section id="v-staff" hidden></section>
   <section id="v-audit" hidden></section>
@@ -47,7 +56,7 @@ const isAdmin = () => ME.role === 'sysadmin';
 const canManage = () => ME.role === 'sysadmin' || ME.role === 'officer';
 
 /* ---------- 分頁切換 ---------- */
-const LOADERS = { dash: loadDash, proj: loadProj, roster: loadRoster, staff: loadStaff, audit: loadAudit };
+const LOADERS = { dash: loadDash, proj: loadProj, fin: loadFin, apps: loadApps, score: loadScore, pub: loadPub, roster: loadRoster, staff: loadStaff, audit: loadAudit };
 function show(t) {
   $$('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === t)));
   Object.keys(LOADERS).forEach(k => $('#v-' + k).hidden = k !== t);
@@ -100,10 +109,10 @@ async function loadDash() {
   $('#hx').onclick = exportHandover;
   if ($('#bk')) $('#bk').onclick = exportBackup;
 }
-async function ensureProj() {
-  if (PROJ.length) return;
+async function ensureProj(force) {
+  if (PROJ.length && !force) return;
   const { data } = await sb.from('projects')
-    .select('code,name,year,unit,pi_name,pi_emp,start_roc,end_roc,interim_due,ext_due,final_due,mid_done,final_done,ext,ext_request,case_officer,budget,note,updated_at,detail')
+    .select('code,name,year,unit,pi_name,pi_emp,co_pi_emps,category,theme,award,start_roc,end_roc,interim_due,ext_due,final_due,mid_done,final_done,ext,ext_request,case_officer,budget,note,updated_at,detail')
     .order('code', { ascending: false });
   PROJ = data || [];
 }
@@ -153,42 +162,182 @@ async function exportBackup() {
 }
 
 /* ---------- 計畫 ---------- */
+/* ---------- 計畫總覽：篩選、勾選、批次作業、匯出、新增 ---------- */
+let OV = {}, UNREAD = {}, PF = { q: '', y: '', u: '', o: '', s: '' }, SEL = new Set();
+const OV_STATUS = [['', '全部狀態'], ['overdue', '有逾期'], ['pending', '待審展延'], ['upl', '有待收件檔案'], ['unread', '有未讀留言'], ['ext', '展延中'], ['running', '執行中（無逾期）'], ['done', '已結案']];
+async function loadOverviewData() {
+  const [{ data: ov }, { data: un }] = await Promise.all([sb.rpc('overview_rows'), sb.rpc('my_unread')]);
+  OV = Object.fromEntries((ov || []).map(r => [r.code, r]));
+  UNREAD = Object.fromEntries((un || []).map(r => [r.project_code, r.unread]));
+}
+function ovRows() {
+  const q = PF.q.toLowerCase();
+  return PROJ.filter(p => {
+    const o = OV[p.code] || {};
+    if (PF.y && p.year !== PF.y) return false;
+    if (PF.u && p.unit !== PF.u) return false;
+    if (PF.o && (PF.o === 'none' ? p.case_officer : p.case_officer !== PF.o)) return false;
+    if (q && ![p.code, p.name, p.pi_name, p.pi_emp, p.unit].join(' ').toLowerCase().includes(q)) return false;
+    switch (PF.s) {
+      case 'overdue': return o.overdue; case 'pending': return o.ext_status === 'pending'; case 'upl': return o.uploads_pending > 0;
+      case 'unread': return UNREAD[p.code] > 0; case 'ext': return !!p.ext && !o.closed; case 'running': return !o.closed && !o.overdue;
+      case 'done': return o.closed; default: return true;
+    }
+  });
+}
+function dueCell(d, ok, closed) {
+  if (ok || closed) return '<span class="pill ok">已繳</span>';
+  const n = daysLeft(d);
+  return `${esc(d || '—')}${n == null ? '' : n < 0 ? `<br><span class="pill bad">逾期 ${-n} 天</span>` : n <= 30 ? `<br><span class="pill warn">剩 ${n} 天</span>` : ''}`;
+}
 async function loadProj() {
   const v = $('#v-proj');
-  if (!PROJ.length) {
-    v.innerHTML = '<div class="loading">載入中…</div>';
-    const { data, error } = await sb.from('projects')
-      .select('code,name,year,unit,pi_name,pi_emp,start_roc,end_roc,interim_due,ext_due,final_due,mid_done,final_done,ext,ext_request,case_officer,budget,note,updated_at,detail')
-      .order('code', { ascending: false });
-    if (error) { v.innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
-    PROJ = data;
-  }
+  v.innerHTML = '<div class="loading">載入中…</div>';
+  await Promise.all([ensureProj(true), loadOverviewData()]);
   const years = [...new Set(PROJ.map(p => p.year).filter(Boolean))].sort().reverse();
+  const units = [...new Set(PROJ.map(p => p.unit).filter(Boolean))].sort();
+  const cnt = k => PROJ.filter(p => { const o = OV[p.code] || {}; return k === 'overdue' ? o.overdue : k === 'pending' ? o.ext_status === 'pending' : k === 'upl' ? o.uploads_pending > 0 : UNREAD[p.code] > 0; }).length;
   v.innerHTML = `
-    <div class="filters">
-      <div><label class="sr" for="pq">搜尋</label><input id="pq" type="search" placeholder="搜尋編號、名稱、主持人、單位"></div>
-      <div><label class="sr" for="py">年度</label><select id="py"><option value="">全部年度</option>${years.map(y => `<option>${esc(y)}</option>`).join('')}</select></div>
-      <div><label class="sr" for="po">承辦人</label><select id="po"><option value="">全部承辦人</option>${STAFF.map(s => `<option value="${s.user_id}">${esc(s.name)}</option>`).join('')}</select></div>
+    <div class="stiles">
+      <button class="stile ${PF.s === '' ? 'sel' : ''}" data-fs=""><b>${PROJ.length}</b><span>全部計畫</span></button>
+      <button class="stile red ${PF.s === 'overdue' ? 'sel' : ''}" data-fs="overdue"><b>${cnt('overdue')}</b><span>有逾期</span></button>
+      <button class="stile orange ${PF.s === 'pending' ? 'sel' : ''}" data-fs="pending"><b>${cnt('pending')}</b><span>待審展延</span></button>
+      <button class="stile orange ${PF.s === 'upl' ? 'sel' : ''}" data-fs="upl"><b>${cnt('upl')}</b><span>有待收件檔案</span></button>
+      <button class="stile blue ${PF.s === 'unread' ? 'sel' : ''}" data-fs="unread"><b>${cnt('unread')}</b><span>有未讀留言</span></button>
     </div>
-    <p class="muted" id="pc" role="status"></p>
-    <div class="tw"><table><thead><tr><th>編號</th><th>計畫名稱</th><th>主持人</th><th>執行期間</th><th>期中</th><th>成果</th><th>審查分數</th><th>承辦人</th></tr></thead><tbody id="pt"></tbody></table></div>`;
+    <div class="filters" style="grid-template-columns:2fr 1fr 1fr 1fr 1fr">
+      <div><label class="sr" for="pq">搜尋</label><input id="pq" type="search" placeholder="搜尋編號、名稱、主持人、單位" value="${esc(PF.q)}"></div>
+      <div><label class="sr" for="py">年度</label><select id="py"><option value="">全部年度</option>${years.map(y => `<option ${PF.y === y ? 'selected' : ''}>${esc(y)}</option>`).join('')}</select></div>
+      <div><label class="sr" for="pu">單位</label><select id="pu"><option value="">全部單位</option>${units.map(u => `<option ${PF.u === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></div>
+      <div><label class="sr" for="po">承辦人</label><select id="po"><option value="">全部承辦人</option><option value="none" ${PF.o === 'none' ? 'selected' : ''}>（未指定）</option>${STAFF.map(s => `<option value="${s.user_id}" ${PF.o === s.user_id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
+      <div><label class="sr" for="ps">狀態</label><select id="ps">${OV_STATUS.map(([k, n]) => `<option value="${k}" ${PF.s === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+    </div>
+    <div class="toolbar">
+      <span class="muted" id="pc" role="status"></span><span class="muted" id="selInfo"></span>
+      <span style="margin-left:auto"></span>
+      ${canManage() ? `<button class="btn small ghost" id="bOver">勾選所有逾期</button><button class="btn small ghost" id="bBatch">批次調整期限</button><button class="btn small ghost" id="bRemind">提醒主持人</button>` : ''}
+      <button class="btn small ghost" id="bXls">匯出 Excel</button>
+      ${canManage() ? '<button class="btn small" id="bNew">新增計畫</button>' : ''}
+    </div>
+    <div class="tw"><table><thead><tr>${canManage() ? '<th><input type="checkbox" id="selAll" aria-label="全選目前列表"></th>' : ''}<th>編號</th><th>計畫名稱</th><th>主持人</th><th>執行期間</th><th>期中報告</th><th>成果報告</th><th>提醒</th><th>審查分數</th><th>承辦人</th></tr></thead><tbody id="pt"></tbody></table></div>
+    <p class="hint">期限未特別設定時，依作業要點計算：期中＝執行滿 6 個月的月底；成果＝次年 9/30（已展延則為展延迄日）；展延申請＝次年 6/30。</p>`;
   const draw = () => {
-    const q = $('#pq').value.trim().toLowerCase(), y = $('#py').value, o = $('#po').value;
-    const rows = PROJ.filter(p => (!y || p.year === y) && (!o || p.case_officer === o) &&
-      (!q || [p.code, p.name, p.pi_name, p.pi_emp, p.unit].join(' ').toLowerCase().includes(q)));
+    const rows = ovRows();
     $('#pc').textContent = `共 ${rows.length} 件`;
-    $('#pt').innerHTML = rows.map(p => `<tr class="click" tabindex="0" data-code="${esc(p.code)}">
-      <td>${esc(p.code)}</td><td>${esc(p.name)}</td><td>${esc(p.pi_name || '')}<br><span class="muted">${esc(p.pi_emp || '')}</span></td>
-      <td>${esc(p.start_roc || '')}～${esc(p.end_roc || '')}${p.ext ? `<br><span class="pill warn">展延</span>` : ''}</td>
-      <td>${done(p.mid_done) ? '<span class="pill ok">已繳</span>' : '<span class="pill mute">未繳</span>'}</td>
-      <td>${done(p.final_done) ? '<span class="pill ok">已繳</span>' : '<span class="pill mute">未繳</span>'}</td>
+    $('#selInfo').textContent = SEL.size ? `・已勾選 ${SEL.size} 件` : '';
+    $('#pt').innerHTML = rows.map(p => { const o = OV[p.code] || {}; return `<tr class="click" tabindex="0" data-code="${esc(p.code)}">
+      ${canManage() ? `<td><input type="checkbox" data-sel="${esc(p.code)}" ${SEL.has(p.code) ? 'checked' : ''} aria-label="勾選 ${esc(p.code)}"></td>` : ''}
+      <td class="nw">${esc(p.code)}</td><td style="min-width:220px">${esc(p.name)}</td><td class="nw">${esc(p.pi_name || '')}<br><span class="muted">${esc(p.pi_emp || '')}</span></td>
+      <td class="nw">${esc(p.start_roc || '')}～${esc(p.end_roc || '')}${p.ext ? `<br><span class="pill warn">展延 ${esc(p.ext)}</span>` : ''}</td>
+      <td>${dueCell(o.interim_due, o.interim_done, o.closed)}</td>
+      <td>${o.closed ? '<span class="pill ok">已結案</span>' : o.final_sent ? '<span class="pill ok">已繳</span>' : dueCell(o.final_due, false, false)}</td>
+      <td>${o.ext_status === 'pending' ? '<span class="pill bad">待審展延</span> ' : ''}${o.uploads_pending ? `<span class="pill warn">待收件 ${o.uploads_pending}</span> ` : ''}${UNREAD[p.code] ? `<span class="badge" title="未讀留言">${UNREAD[p.code]}</span>` : ''}</td>
       <td>${p.detail?.score?.avg ?? '<span class="muted">—</span>'}</td>
-      <td>${esc(staffName(p.case_officer))}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">沒有符合條件的計畫</td></tr>';
+      <td class="nw">${esc(staffName(p.case_officer))}</td></tr>`; }).join('') || '<tr><td colspan="10" class="empty">沒有符合條件的計畫</td></tr>';
   };
-  ['#pq', '#py', '#po'].forEach(s => $(s).addEventListener('input', draw));
-  $('#pt').addEventListener('click', e => { const r = e.target.closest('tr[data-code]'); if (r) projDetail(r.dataset.code); });
-  $('#pt').addEventListener('keydown', e => { const r = e.target.closest('tr[data-code]'); if (r && e.key === 'Enter') projDetail(r.dataset.code); });
+  const re = () => { PF = { q: $('#pq').value.trim(), y: $('#py').value, u: $('#pu').value, o: $('#po').value, s: $('#ps').value }; draw(); };
+  ['#pq', '#py', '#pu', '#po', '#ps'].forEach(x => $(x).addEventListener('input', re));
+  v.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { PF.s = b.dataset.fs; loadProj(); });
+  $('#pt').addEventListener('click', e => {
+    const cb = e.target.closest('[data-sel]');
+    if (cb) { cb.checked ? SEL.add(cb.dataset.sel) : SEL.delete(cb.dataset.sel); $('#selInfo').textContent = SEL.size ? `・已勾選 ${SEL.size} 件` : ''; return; }
+    const r = e.target.closest('tr[data-code]'); if (r) projDetail(r.dataset.code);
+  });
+  $('#pt').addEventListener('keydown', e => { const r = e.target.closest('tr[data-code]'); if (r && e.key === 'Enter' && !e.target.matches('input')) projDetail(r.dataset.code); });
+  $('#bXls').onclick = exportOverview;
+  if (canManage()) {
+    $('#selAll').onchange = e => { ovRows().forEach(p => e.target.checked ? SEL.add(p.code) : SEL.delete(p.code)); draw(); };
+    $('#bOver').onclick = () => { SEL = new Set(PROJ.filter(p => (OV[p.code] || {}).overdue).map(p => p.code)); draw(); toast(`已勾選 ${SEL.size} 件逾期計畫`); };
+    const picked = () => { if (!SEL.size) { toast('請先勾選計畫'); return null; } return [...SEL]; };
+    $('#bBatch').onclick = () => { const c = picked(); if (c) batchDlg(c); };
+    $('#bRemind').onclick = () => { const c = picked(); if (c) remindDlg(c); };
+    $('#bNew').onclick = newProjDlg;
+  }
   draw();
+}
+async function exportOverview() {
+  try {
+    await loadXLSX();
+    const rows = ovRows().filter(p => !SEL.size || SEL.has(p.code));
+    const ws = XLSX.utils.json_to_sheet(rows.map(p => { const o = OV[p.code] || {}; return {
+      計畫編號: p.code, 計畫名稱: p.name, 年度: p.year, 主持人: p.pi_name, 員工代號: p.pi_emp, 單位: p.unit,
+      執行起日: p.start_roc, 執行迄日: p.end_roc, 展延期間: p.ext || '', 期中報告期限: o.interim_due, 期中報告: o.closed || o.interim_done ? '已繳' : '未繳',
+      展延申請期限: o.ext_due, 展延申請: { pending: '審查中', approved: '已核准', rejected: '未核准' }[o.ext_status] || '',
+      成果報告期限: o.final_due, 成果報告: o.closed ? '已結案' : o.final_sent ? '已繳' : '未繳', 是否逾期: o.overdue ? '是' : '否',
+      待收件檔案: o.uploads_pending || 0, 未讀留言: UNREAD[p.code] || 0, 審查分數: p.detail?.score?.avg ?? '', 承辦人: staffName(p.case_officer) }; }));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '計畫總覽');
+    XLSX.writeFile(wb, `計畫總覽_${stamp()}.xlsx`);
+    toast(`已匯出 ${rows.length} 筆` + (SEL.size ? '（已勾選的計畫）' : '（目前篩選結果）'));
+  } catch (x) { toast(x.message, 5000); }
+}
+function batchDlg(codes) {
+  const d = openDialog(`<h3>批次調整期限（${codes.length} 件）</h3>
+    <p class="hint">只填要調整的項目，空白的不變。格式：民國年/月/日，例如 116/12/31。調整會寫入操作紀錄，並在留言區通知主持人。</p>
+    <form id="bf"><div class="g-dates"><div><label for="bi">期中報告期限</label><input id="bi" placeholder="例 116/1/31"></div>
+      <div><label for="be">展延申請期限</label><input id="be" placeholder="例 116/6/30"></div>
+      <div><label for="bfi">成果報告期限</label><input id="bfi" placeholder="例 116/9/30"></div></div>
+      <label for="br">調整原因（必填）</label><input id="br" placeholder="例如：配合院方評鑑延後">
+      <div class="err" id="bErr" role="alert"></div>
+      <div class="acts"><button type="button" class="btn ghost" id="bx">取消</button><button class="btn">確認調整</button></div></form>`);
+  $('#bx', d).onclick = d.close;
+  $('#bf', d).onsubmit = async e => {
+    e.preventDefault();
+    const { data, error } = await sb.rpc('batch_dates', { p_codes: codes, p_interim: $('#bi', d).value, p_ext: $('#be', d).value, p_final: $('#bfi', d).value, p_reason: $('#br', d).value });
+    if (error) { $('#bErr', d).textContent = errText(error); return; }
+    d.close(); toast(`已調整 ${data} 件，並通知主持人`); SEL.clear(); PROJ = []; loadProj();
+  };
+}
+function remindDlg(codes) {
+  const d = openDialog(`<h3>提醒主持人（${codes.length} 件）</h3>
+    <p class="hint">提醒會出現在各計畫的留言區，並列入主持人首頁的待辦事項。（新版系統目前沒有寄送 Email）</p>
+    <form id="rf2"><label for="rt2">提醒內容</label><textarea id="rt2" rows="4">您的計畫有報告已逾期或即將到期，請盡快於系統上傳；如有困難，請於留言區說明原因。</textarea>
+      <div class="err" id="rErr" role="alert"></div>
+      <div class="acts"><button type="button" class="btn ghost" id="rx">取消</button><button class="btn">送出提醒</button></div></form>`);
+  $('#rx', d).onclick = d.close;
+  $('#rf2', d).onsubmit = async e => {
+    e.preventDefault();
+    const { data, error } = await sb.rpc('remind_pis', { p_codes: codes, p_text: $('#rt2', d).value });
+    if (error) { $('#rErr', d).textContent = errText(error); return; }
+    d.close(); toast(`已提醒 ${data} 件計畫的主持人`); SEL.clear(); loadProj();
+  };
+}
+let THEMES = [];
+async function themes() { if (!THEMES.length) { const { data } = await sb.from('meta').select('value').eq('key', 'themes').maybeSingle(); THEMES = data?.value || []; } return THEMES; }
+async function projFields(a = {}) {
+  const th = await themes();
+  const cats = [...new Set(PROJ.map(x => x.category).filter(Boolean).concat(APPLY_CATS))];
+  const rocYear = String(new Date().getFullYear() - 1911);
+  return `<div class="g-dates">
+    <div><label for="pf_year">年度（3 位數民國年）</label><input id="pf_year" value="${esc(a.year || rocYear)}" inputmode="numeric"></div>
+    <div><label for="pf_code">計畫編號<span class="muted">（留空＝自動編號）</span></label><input id="pf_code" placeholder="例 CMUH-EDU11601"></div>
+    <div><label for="pf_start">執行起日</label><input id="pf_start" placeholder="例 116/8/1"></div>
+    <div><label for="pf_end">執行迄日</label><input id="pf_end" placeholder="例 117/7/31"></div>
+    <div><label for="pf_budget">核定金額（元）</label><input id="pf_budget" inputmode="numeric" placeholder="例 100000"></div>
+    <div><label for="pf_cat">類別</label><select id="pf_cat"><option value=""></option>${cats.map(c => `<option ${a.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+    <div><label for="pf_theme">主題分類</label><select id="pf_theme"><option value=""></option>${th.map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
+  </div>`;
+}
+const pfVals = d => ({ year: $('#pf_year', d).value.trim(), code: $('#pf_code', d).value.trim().toUpperCase(), start_roc: $('#pf_start', d).value.trim(), end_roc: $('#pf_end', d).value.trim(),
+  budget: $('#pf_budget', d).value.replace(/[,\s]/g, ''), category: $('#pf_cat', d).value, theme: $('#pf_theme', d).value });
+async function newProjDlg() {
+  const d = openDialog(`<h3>新增計畫</h3><form id="nf2" novalidate>
+    <label for="np_name">計畫名稱</label><input id="np_name">
+    <div class="g-dates"><div><label for="np_pi">主持人姓名</label><input id="np_pi"></div><div><label for="np_emp">主持人員工代號</label><input id="np_emp" autocapitalize="characters"></div></div>
+    <label for="np_unit">執行單位</label><input id="np_unit">
+    <label for="np_co">共同主持人員工代號<span class="muted">（選填，多位用逗號分隔）</span></label><input id="np_co" autocapitalize="characters">
+    ${await projFields()}
+    <p class="hint">建立後主持人會自動加入名冊；記得到「主持人名冊」補上身分證後四碼，主持人才能開通帳號。</p>
+    <div class="err" id="npErr" role="alert"></div>
+    <div class="acts"><button type="button" class="btn ghost" id="npx">取消</button><button class="btn">建立</button></div></form>`, { wide: true });
+  $('#npx', d).onclick = d.close;
+  $('#nf2', d).onsubmit = async e => {
+    e.preventDefault();
+    const p = Object.assign(pfVals(d), { name: $('#np_name', d).value.trim(), pi_name: $('#np_pi', d).value.trim(), pi_emp: $('#np_emp', d).value.trim().toUpperCase(),
+      unit: $('#np_unit', d).value.trim(), co_pi_emps: $('#np_co', d).value.split(/[,，、\s]+/).filter(Boolean) });
+    const { data, error } = await sb.rpc('create_project', { p });
+    if (error) { $('#npErr', d).textContent = errText(error); return; }
+    d.close(); toast(`已建立計畫 ${data}`); PROJ = []; loadProj();
+  };
 }
 // 審查分數（僅教學部可見）：平均分、委員數，並與同年度通過案平均比較
 function scoreText(p) {
@@ -202,50 +351,197 @@ function scoreText(p) {
 }
 function projDetail(code) {
   const p = PROJ.find(x => x.code === code);
-  const ro = !canManage();
+  if (!p) return toast('找不到計畫');
+  const ro = !canManage(), dis = ro ? 'disabled' : '';
   const officers = STAFF.filter(s => s.active && s.role !== 'supervisor');
+  const o = OV[p.code] || {};
+  const cats = [...new Set(PROJ.map(x => x.category).filter(Boolean).concat(APPLY_CATS))];
+  const opt = (arr, cur) => '<option value="">（未分類）</option>' + arr.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  const tri = v => { const st = v == null ? '' : done(v) ? 'true' : 'false'; return `<option value="" ${st === '' ? 'selected' : ''}>未登記</option><option value="true" ${st === 'true' ? 'selected' : ''}>已繳交</option><option value="false" ${st === 'false' ? 'selected' : ''}>未繳交</option>`; };
+  const inp = (id, label, v, ph = '', wide = false) => `<div${wide ? ' style="grid-column:1/-1"' : ''}><label for="${id}">${label}</label><input id="${id}" value="${esc(v ?? '')}" placeholder="${esc(ph)}" ${dis}></div>`;
   const d = openDialog(`
     <p class="muted" style="margin:0">${esc(p.code)}・${esc(p.year || '')} 年度</p>
     <h3>${esc(p.name)}</h3>
     <dl class="kv" style="margin-top:14px">
-      <dt>主持人</dt><dd>${esc(p.pi_name || '')}（${esc(p.pi_emp || '')}）・${esc(p.unit || '')}</dd>
+      <dt>主持人</dt><dd>${esc(p.pi_name || '')}（${esc(p.pi_emp || '')}）・${esc(p.unit || '')}${(p.co_pi_emps || []).length ? `<br><span class="muted">共同主持人：${p.co_pi_emps.map(esc).join('、')}</span>` : ''}</dd>
       <dt>核定金額</dt><dd>${money(p.budget)} 元</dd>
+      <dt>目前期限</dt><dd>期中 ${esc(o.interim_due || '—')}・展延申請 ${esc(o.ext_due || '—')}・成果 ${esc(o.final_due || '—')}${o.overdue ? ' <span class="pill bad">有逾期</span>' : ''}</dd>
       <dt>審查分數</dt><dd>${scoreText(p)}</dd>
       <dt>最後更新</dt><dd>${new Date(p.updated_at).toLocaleString('zh-TW')}</dd>
     </dl>
     <div id="flow"><div class="loading">載入報告與留言…</div></div>
+    <details ${ro ? '' : 'open'} style="margin-top:20px"><summary class="sec-h" style="cursor:pointer;margin:0">${ro ? '計畫資料' : '修改計畫資料與執行期限'}</summary>
     <form id="ef" novalidate>
-      <h4 style="margin:20px 0 0">日期與期限</h4>
       <div class="g-dates">
-        <div><label for="e1">執行起日</label><input id="e1" value="${esc(p.start_roc || '')}" placeholder="115/2/1" ${ro ? 'disabled' : ''}></div>
-        <div><label for="e2">執行迄日</label><input id="e2" value="${esc(p.end_roc || '')}" placeholder="115/12/31" ${ro ? 'disabled' : ''}></div>
-        <div><label for="e3">期中報告期限</label><input id="e3" value="${esc(p.interim_due || '')}" placeholder="留空＝依作業要點" ${ro ? 'disabled' : ''}></div>
-        <div><label for="e5">成果報告期限</label><input id="e5" value="${esc(p.final_due || '')}" placeholder="留空＝依作業要點" ${ro ? 'disabled' : ''}></div>
+        ${inp('e_name', '計畫名稱', p.name, '', true)}
+        ${inp('e_pi', '主持人', p.pi_name)}${inp('e_emp', '主持人員工代號', p.pi_emp)}
+        ${inp('e_unit', '執行單位', p.unit)}${inp('e_co', '共同主持人員工代號（逗號分隔）', (p.co_pi_emps || []).join(', '))}
+        ${inp('e_budget', '核定金額（元）', p.budget)}
+        <div><label for="e_cat">類別</label><select id="e_cat" ${dis}>${opt(cats, p.category)}</select></div>
+        <div><label for="e_theme">主題分類</label><select id="e_theme" ${dis}>${opt(THEMES, p.theme)}</select></div>
+        ${inp('e1', '執行起日（民國年/月/日）', p.start_roc, '例 115/8/1')}${inp('e2', '執行迄日', p.end_roc, '例 116/7/31')}
+        <div><label for="e_mid">期中報告（登記）</label><select id="e_mid" ${dis}>${tri(p.mid_done)}</select></div>
+        <div><label for="e_fin">成果報告／結案（登記）</label><select id="e_fin" ${dis}>${tri(p.final_done)}</select></div>
+        ${inp('e3', `期中報告期限（留空＝預設）`, p.interim_due, '依作業要點：執行滿 6 個月月底')}
+        ${inp('e6', '展延申請期限（留空＝預設次年 6/30）', p.ext_due)}
+        ${inp('e5', '成果報告期限（留空＝預設）', p.final_due, '依作業要點：次年 9/30 或展延迄日')}
+        ${inp('e_ext', '展延期間（例 115/8/1～116/7/31）', p.ext)}
+        ${inp('e_note', '備註（主持人看不到）', p.note, '', true)}
       </div>
       <label for="e4">目前承辦人</label>
-      <select id="e4" ${ro ? 'disabled' : ''}><option value="">（未指定）</option>${officers.map(s => `<option value="${s.user_id}" ${s.user_id === p.case_officer ? 'selected' : ''}>${esc(s.name)}（${ROLE_NAME[s.role]}）</option>`).join('')}</select>
-      <label for="er">修改原因<span class="muted">（調整任何日期時必填，會記錄在操作紀錄）</span></label>
-      <input id="er" ${ro ? 'disabled' : ''}>
+      <select id="e4" ${dis}><option value="">（未指定）</option>${officers.map(s => `<option value="${s.user_id}" ${s.user_id === p.case_officer ? 'selected' : ''}>${esc(s.name)}（${ROLE_NAME[s.role]}）</option>`).join('')}</select>
+      ${ro ? '' : `<label for="er">調整原因<span class="muted">（修改起迄日或任何期限時必填，會記錄並在留言區通知主持人）</span></label><input id="er" placeholder="例如：配合院方評鑑、主持人請假">`}
       <div class="err" id="ee" role="alert"></div>
-      <div class="acts"><button type="button" class="btn ghost" id="cl">關閉</button>${ro ? '' : '<button class="btn" id="sv">儲存</button>'}</div>
-    </form>`, { wide: true });
+      <div class="acts"><button type="button" class="btn ghost" id="cl">關閉</button>${ro ? '' : '<button class="btn" id="sv">儲存變更</button>'}</div>
+    </form></details>`, { wide: true });
   $('#cl', d).onclick = d.close;
   loadFlow(d, p);
   if (ro) return;
   $('#ef', d).onsubmit = async (e) => {
     e.preventDefault();
     const val = id => $(id, d).value.trim() || null;
-    const upd = { start_roc: val('#e1'), end_roc: val('#e2'), interim_due: val('#e3'), final_due: val('#e5'), case_officer: $('#e4', d).value || null };
-    const changed = Object.fromEntries(Object.entries(upd).filter(([k, v]) => (p[k] ?? null) !== v));
+    const triV = id => { const v = $(id, d).value; return v === '' ? null : v === 'true'; };
+    const budget = val('#e_budget');
+    if (budget && !/^\d+$/.test(budget.replace(/,/g, ''))) { $('#ee', d).textContent = '核定金額請填數字'; return; }
+    const upd = { name: val('#e_name'), pi_name: val('#e_pi'), pi_emp: (val('#e_emp') || '').toUpperCase() || null, unit: val('#e_unit'),
+      co_pi_emps: ($('#e_co', d).value || '').split(/[,，、\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean),
+      budget: budget ? Number(budget.replace(/,/g, '')) : null, category: val('#e_cat'), theme: val('#e_theme'),
+      start_roc: val('#e1'), end_roc: val('#e2'), interim_due: val('#e3'), ext_due: val('#e6'), final_due: val('#e5'), ext: val('#e_ext'), note: val('#e_note'),
+      case_officer: $('#e4', d).value || null };
+    if (!upd.name) { $('#ee', d).textContent = '計畫名稱不可空白'; return; }
+    const changed = Object.fromEntries(Object.entries(upd).filter(([k, v]) => JSON.stringify(p[k] ?? (k === 'co_pi_emps' ? [] : null)) !== JSON.stringify(v)));
+    const mid = triV('#e_mid'), fin = triV('#e_fin');
+    const triOld = v => v == null ? null : done(v);
+    if (mid !== triOld(p.mid_done)) changed.mid_done = mid;
+    if (fin !== triOld(p.final_done)) changed.final_done = fin;
     if (!Object.keys(changed).length) { d.close(); return; }
-    const dateChanged = ['start_roc', 'end_roc', 'interim_due', 'final_due'].some(k => k in changed);
-    if (dateChanged && !val('#er')) { $('#ee', d).textContent = '調整日期時必須填寫原因'; $('#er', d).focus(); return; }
+    const DATES = { start_roc: '執行起日', end_roc: '執行迄日', interim_due: '期中報告期限', ext_due: '展延申請期限', final_due: '成果報告期限', ext: '展延期間' };
+    const dateKeys = Object.keys(DATES).filter(k => k in changed);
+    if (dateKeys.length && !val('#er')) { $('#ee', d).textContent = '修改起迄日或期限時必須填寫調整原因'; $('#er', d).focus(); return; }
     changed.change_reason = val('#er');
     $('#sv', d).disabled = true;
     const { data, error } = await sb.from('projects').update(changed).eq('code', p.code).select().single();
     $('#sv', d).disabled = false;
     if (error) { $('#ee', d).textContent = errText(error); return; }
-    Object.assign(p, data); d.close(); toast('已儲存，並記錄在操作紀錄'); loadProj();
+    if (dateKeys.length) await sb.rpc('remind_pis', { p_codes: [p.code], p_text: `期限調整：${dateKeys.map(k => `${DATES[k]} ${changed[k] || '（改回預設）'}`).join('、')}。原因：${changed.change_reason}` });
+    Object.assign(p, data); d.close(); toast(dateKeys.length ? '已儲存，並在留言區通知主持人' : '已儲存，並記錄在操作紀錄'); PROJ = []; if (!$('#v-proj').hidden) loadProj();
+  };
+}
+
+/* ---------- 審查分數（僅教學部） ---------- */
+let SF = { y: '', c: '', t: '', sort: 'hi' };
+const scoreOf = p => typeof p.detail?.score?.avg === 'number' ? p.detail.score.avg : (p.detail?.score?.avg != null && !isNaN(p.detail.score.avg) ? Number(p.detail.score.avg) : null);
+const bandLabel = a => a >= 90 ? '極力推薦' : a >= 80 ? '推薦' : a >= 75 ? '考慮推薦' : a >= 70 ? '不推薦' : '極度不推薦';
+const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+async function loadScore() {
+  const v = $('#v-score'); v.innerHTML = '<div class="loading">載入中…</div>';
+  await ensureProj();
+  const all = PROJ.filter(p => scoreOf(p) != null);
+  const f = all.filter(p => (!SF.y || p.year === SF.y) && (!SF.c || p.category === SF.c) && (!SF.t || p.theme === SF.t))
+    .sort((a, b) => SF.sort === 'hi' ? scoreOf(b) - scoreOf(a) : scoreOf(a) - scoreOf(b));
+  const vals = f.map(scoreOf);
+  const group = key => { const g = {}; f.forEach(p => { const k = key(p) || '（未分類）'; (g[k] = g[k] || []).push(scoreOf(p)); }); return Object.entries(g).map(([k, a]) => [k, avg(a), a.length]).sort((x, y) => y[1] - x[1]); };
+  const sel = (id, first, arr, cur) => `<select id="${id}"><option value="">${first}</option>${arr.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+  const bars = rows => rows.map(([k, a, n]) => `<div style="display:grid;grid-template-columns:180px 1fr 90px;gap:10px;align-items:center;font-size:13.5px;margin-bottom:6px"><span>${esc(k)}</span><div class="fbar"><i style="width:${Math.max(0, Math.min(100, (a - 60) / 40 * 100))}%"></i></div><span><b>${a.toFixed(1)}</b>（${n} 件）</span></div>`).join('');
+  const ctx = (SCORE_CTX || []).slice().sort((a, b) => String(b.year).localeCompare(String(a.year)));
+  v.innerHTML = `
+    <div class="banner info">審查分數只有教學部人員看得到，不會出現在公開查詢。排名依「各計畫審查委員評分的平均」計算。</div>
+    <div class="stiles">
+      <div class="stile"><b>${vals.length ? avg(vals).toFixed(1) : '—'}</b><span>平均分數（${f.length} 件）</span></div>
+      <div class="stile"><b>${vals.length ? Math.max(...vals).toFixed(1) : '—'}</b><span>最高分</span></div>
+      <div class="stile orange"><b>${vals.length ? Math.min(...vals).toFixed(1) : '—'}</b><span>最低分</span></div>
+      <div class="stile red"><b>${vals.filter(a => a < 75).length}</b><span>低於現行合格線 75 分的核定案</span></div>
+    </div>
+    <div class="toolbar">${sel('sy', '全部年度', [...new Set(all.map(p => p.year))].sort().reverse(), SF.y)}${sel('sc', '全部類別', [...new Set(all.map(p => p.category).filter(Boolean))], SF.c)}${sel('st', '全部主題', [...new Set(all.map(p => p.theme).filter(Boolean))], SF.t)}
+      <select id="ss"><option value="hi" ${SF.sort === 'hi' ? 'selected' : ''}>分數高到低</option><option value="lo" ${SF.sort === 'lo' ? 'selected' : ''}>分數低到高</option></select>
+      <button class="btn small ghost" id="sx">匯出分數排行（Excel）</button></div>
+    <div class="tw"><table><thead><tr><th>排名</th><th>審查平均分數</th><th>計畫</th><th>主持人</th><th>類別・主題</th><th>年度</th><th class="num">評分委員數</th></tr></thead><tbody id="sb2">
+      ${f.map((p, i) => `<tr class="click" tabindex="0" data-code="${esc(p.code)}"><td>${i + 1}</td><td><div class="fbar"><i style="width:${Math.max(0, Math.min(100, (scoreOf(p) - 60) / 40 * 100))}%"></i></div><b>${scoreOf(p).toFixed(1)}</b> <span class="muted">${bandLabel(scoreOf(p))}</span></td>
+        <td>${esc(p.name)}<br><span class="muted">${esc(p.code)}・${esc(p.unit || '')}</span></td><td>${esc(p.pi_name || '')}<br><span class="muted">${esc(p.pi_emp || '')}</span></td>
+        <td>${esc(p.category || '')}<br><span class="muted">${esc(p.theme || '')}</span></td><td>${esc(p.year || '')}</td><td class="num">${esc(p.detail.score.n ?? '')}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">沒有分數資料</td></tr>'}
+    </tbody></table></div>
+    <div class="grid g2" style="margin-top:16px">
+      <div class="card"><h3 style="margin:0 0 10px;font-size:16px">依主題分類的平均分數</h3>${bars(group(p => p.theme)) || '<p class="muted">無資料</p>'}</div>
+      <div class="card"><h3 style="margin:0 0 10px;font-size:16px">依類別與年度的平均分數</h3>${bars(group(p => `${p.year || ''} 年度・${p.category || '未分類'}`)) || '<p class="muted">無資料</p>'}</div>
+    </div>
+    <div class="card" style="margin-top:16px"><h3 style="margin:0 0 10px;font-size:16px">歷年核定案與未通過案的分數範圍（匿名彙總）</h3>
+      <div class="tw" style="box-shadow:none"><table><thead><tr><th>年度</th><th>核定案（件數／平均／範圍）</th><th>未通過案（件數／平均／範圍）</th></tr></thead><tbody>
+      ${ctx.map(c => `<tr><td>${esc(c.year)}</td><td>${c.ok ? `${c.ok.n} 件／${c.ok.avg}／${c.ok.min}～${c.ok.max}` : '—'}</td><td>${c.no ? `${c.no.n} 件／${c.no.avg}／${c.no.min}～${c.no.max}` : '—'}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">無資料</td></tr>'}</tbody></table></div>
+      <p class="hint">評分參考：90 以上極力推薦、80–89 推薦、75–79 考慮推薦、70–74 不推薦、未達 70 極度不推薦。總評分平均 75 分（含）以上且過半數委員合格者始得通過。</p></div>`;
+  [['#sy', 'y'], ['#sc', 'c'], ['#st', 't'], ['#ss', 'sort']].forEach(([id, k]) => $(id).onchange = e => { SF[k] = e.target.value; loadScore(); });
+  $('#sb2').onclick = e => { const r = e.target.closest('[data-code]'); if (r) projDetail(r.dataset.code); };
+  $('#sx').onclick = async () => {
+    try { await loadXLSX(); const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(f.map((p, i) => ({ 排名: i + 1, 審查平均分數: scoreOf(p), 評語級距: bandLabel(scoreOf(p)), 計畫編號: p.code, 計畫名稱: p.name, 主持人: p.pi_name, 員工代號: p.pi_emp, 單位: p.unit, 類別: p.category, 主題: p.theme, 年度: p.year, 評分委員數: p.detail.score.n }))), '分數排行');
+      XLSX.writeFile(wb, `審查分數排行_${stamp()}.xlsx`); } catch (x) { toast(x.message, 5000); }
+  };
+}
+
+/* ---------- 投稿與發表追蹤（第十二、十四條） ---------- */
+let PB = { kind: 'all', y: '' };
+const pubDone = x => x.status === '已刊登' || x.status === '已發表';
+const pubPending = x => ['規劃中', '投稿中', '已接受'].includes(x.status);
+const PUB_LABEL = { done: '已刊登／發表', pending: '投稿進行中', award: '教學競賽獲獎', late: '逾時限且無紀錄', soon: '90 天內到期', missing: '待投稿（未到期）', fail: '未錄取' };
+function closeInfo(p) {
+  const o = OV[p.code] || {};
+  if (!o.closed) return null;
+  const sd = p.detail?.reports?.final?.submit_date;
+  const dt = rocDate(sd) || rocDate(o.final_due); if (!dt) return null;
+  const plus = n => new Date(dt.getFullYear() + n, dt.getMonth(), dt.getDate());
+  return { close: dt, est: !sd, sub: plus(1), acc: plus(2) };
+}
+const fmtRoc = dt => dt ? `${dt.getFullYear() - 1911}/${dt.getMonth() + 1}/${dt.getDate()}` : '';
+function pubRows() {
+  const rows = [], now = new Date();
+  PROJ.forEach(p => {
+    const lim = closeInfo(p), pb = p.detail?.pubs || [];
+    pb.forEach(x => rows.push({ p, kind: pubDone(x) ? 'done' : pubPending(x) ? 'pending' : 'fail', pub: x, lim }));
+    if (p.award) rows.push({ p, kind: 'award', pub: { kind: '教學競賽', title: '教學創新競賽：' + p.award, venue: '教學創新競賽', status: '獲獎', date: '' }, lim: null });
+    if (lim && !pb.some(pubDone) && !pb.some(pubPending)) { const left = Math.ceil((lim.sub - now) / 864e5); rows.push({ p, kind: left < 0 ? 'late' : left <= 90 ? 'soon' : 'missing', pub: null, lim }); }
+  });
+  const order = { done: 0, pending: 1, award: 2, late: 3, soon: 4, missing: 5, fail: 6 };
+  return rows.sort((a, b) => order[a.kind] - order[b.kind] || b.p.code.localeCompare(a.p.code));
+}
+async function loadPub() {
+  const v = $('#v-pub'); v.innerHTML = '<div class="loading">載入中…</div>';
+  await Promise.all([ensureProj(), Object.keys(OV).length ? null : loadOverviewData()]);
+  const all = pubRows(), list = all.filter(r => (PB.kind === 'all' || r.kind === PB.kind) && (!PB.y || r.p.year === PB.y));
+  const c = k => all.filter(r => r.kind === k).length;
+  const closed = PROJ.filter(p => (OV[p.code] || {}).closed).length, withRec = PROJ.filter(p => (p.detail?.pubs || []).length || p.award).length;
+  const pill = r => r.pub ? `<span class="pill ${r.kind === 'done' || r.kind === 'award' ? 'ok' : r.kind === 'pending' ? 'warn' : 'mute'}">${esc(r.pub.status)}</span>` : `<span class="pill ${r.kind === 'late' ? 'bad' : r.kind === 'soon' ? 'warn' : ''}">${{ late: '逾時限，無紀錄', soon: '即將到期', missing: '待投稿' }[r.kind]}</span>`;
+  v.innerHTML = `
+    <details class="card" style="margin-bottom:14px"><summary style="cursor:pointer;font-weight:700">依據條文（第十二、十三、十四條）</summary><ul style="margin:10px 0 0;padding-left:20px;line-height:1.8;font-size:13.5px">
+      <li>第十二條　計畫結束年度 8/1–9/30 繳交成果報告與教學創新競賽申請書，並申請當年競賽；應投稿至所屬領域國內外研討會或期刊，發表須註明「中國醫藥大學附設醫院補助」。</li>
+      <li>第十三條　投稿國外醫學教育期刊及台灣醫學教育期刊獲刊登者，除院內論文獎勵外，往後申請經費得適度提高補助。</li>
+      <li>第十四條　結案後一年內投稿、二年內應獲得刊登；連續二次未符合者，主持人三年內不得再申請補助。</li></ul></details>
+    <div class="stiles">${[['all', '全部紀錄與時限追蹤', all.length, ''], ['done', '已刊登／發表', c('done'), ''], ['pending', '投稿進行中', c('pending'), 'orange'], ['award', '教學競賽獲獎', c('award'), ''], ['late', '逾時限且無紀錄', c('late'), 'red'], ['soon', '90 天內到期', c('soon'), 'orange'], ['missing', '待投稿（未到期）', c('missing'), 'blue']]
+      .map(([k, l, n, cl]) => `<button class="stile ${cl} ${PB.kind === k ? 'sel' : ''}" data-pk="${k}"><b>${n}</b><span>${l}</span></button>`).join('')}</div>
+    <div class="toolbar"><select id="pby" style="width:auto"><option value="">全部年度</option>${[...new Set(PROJ.map(p => p.year).filter(Boolean))].sort().reverse().map(y => `<option ${PB.y === y ? 'selected' : ''}>${y}</option>`).join('')}</select>
+      <span class="muted">共 ${list.length} 筆；已結案 ${closed} 件，其中 ${withRec} 件已有投稿或競賽紀錄</span><span style="margin-left:auto"></span>
+      ${canManage() ? `<button class="btn small ghost" id="pbR">提醒「逾時限／即將到期」的主持人</button>` : ''}<button class="btn small ghost" id="pbX">匯出清單（Excel）</button></div>
+    <div class="tw"><table><thead><tr><th>狀態</th><th>計畫</th><th>主持人</th><th>類型</th><th>題目／得獎</th><th>期刊或研討會</th><th>日期</th><th>規定時限（第十四條）</th></tr></thead><tbody id="pbb">
+      ${list.map(r => `<tr class="click" tabindex="0" data-code="${esc(r.p.code)}"><td>${pill(r)}</td><td>${esc(r.p.name)}<br><span class="muted">${esc(r.p.code)}・${esc(r.p.unit || '')}</span></td><td>${esc(r.p.pi_name || '')}<br><span class="muted">${esc(r.p.pi_emp || '')}</span></td>
+        <td>${r.pub ? esc(r.pub.kind || '—') : '—'}</td><td>${r.pub ? esc(r.pub.title || '—') : `<span class="muted">${r.kind === 'late' ? '已超過結案後 1 年內投稿的時限，尚無紀錄' : r.kind === 'soon' ? '投稿時限即將到期，建議提醒主持人' : '已結案，尚未登記投稿或發表'}</span>`}</td>
+        <td>${r.pub ? esc(r.pub.venue || '—') : '—'}</td><td>${r.pub ? esc(r.pub.date || '—') : '—'}</td>
+        <td>${r.lim ? `投稿 ${fmtRoc(r.lim.sub)} 前<br>刊登 ${fmtRoc(r.lim.acc)} 前${r.lim.est ? '<br><span class="muted">（結案日以成果報告期限估算）</span>' : ''}` : '—'}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">沒有資料</td></tr>'}
+    </tbody></table></div>
+    <p class="hint">點選列可開啟計畫${canManage() ? '，在計畫視窗的「投稿與發表」代主持人登錄' : ''}。主持人也可以登入後自行登錄。</p>`;
+  v.querySelectorAll('[data-pk]').forEach(b => b.onclick = () => { PB.kind = b.dataset.pk; loadPub(); });
+  $('#pby').onchange = e => { PB.y = e.target.value; loadPub(); };
+  $('#pbb').onclick = e => { const r = e.target.closest('[data-code]'); if (r) projDetail(r.dataset.code); };
+  $('#pbX').onclick = async () => {
+    try { await loadXLSX(); const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(list.map(r => ({ 狀態: r.pub ? r.pub.status : PUB_LABEL[r.kind], 計畫編號: r.p.code, 計畫名稱: r.p.name, 執行單位: r.p.unit, 計畫主持人: r.p.pi_name, 員工代號: r.p.pi_emp,
+        類型: r.pub ? r.pub.kind : '', 題目或得獎: r.pub ? r.pub.title : '', 期刊或研討會: r.pub ? r.pub.venue : '', 日期: r.pub ? r.pub.date : '', 投稿期限: r.lim ? fmtRoc(r.lim.sub) : '', 刊登期限: r.lim ? fmtRoc(r.lim.acc) : '' }))), '投稿追蹤');
+      XLSX.writeFile(wb, `成果投稿追蹤清單_${stamp()}.xlsx`); } catch (x) { toast(x.message, 5000); }
+  };
+  if ($('#pbR')) $('#pbR').onclick = () => {
+    const codes = [...new Set(all.filter(r => r.kind === 'late' || r.kind === 'soon').map(r => r.p.code))];
+    if (!codes.length) return toast('目前沒有逾時限或即將到期的計畫');
+    const d = openDialog(`<h3>提醒投稿（${codes.length} 件）</h3><form id="prf"><label for="prt">提醒內容</label><textarea id="prt" rows="4">依作業要點第十四條，計畫結案後一年內應投稿、二年內應獲得刊登。請於系統「我的計畫」登錄投稿或發表情形；如有困難，請於留言區說明。</textarea>
+      <div class="err" id="prE" role="alert"></div><div class="acts"><button type="button" class="btn ghost" id="prx">取消</button><button class="btn">送出提醒</button></div></form>`);
+    $('#prx', d).onclick = d.close;
+    $('#prf', d).onsubmit = async e => { e.preventDefault(); const { data, error } = await sb.rpc('remind_pis', { p_codes: codes, p_text: $('#prt', d).value }); if (error) { $('#prE', d).textContent = errText(error); return; } d.close(); toast(`已提醒 ${data} 件`); };
   };
 }
 
@@ -346,10 +642,349 @@ function moveProjects() {
 
 
 
+/* ---------- 經費管理（與舊系統相同的計算方式） ----------
+   核定＝計畫核定金額；編列＝各項目單價×數量；已核銷＝各筆核銷加總
+   狀態：超支／即將用罄（≥90%）／核銷落後（時間進度比使用率多 30% 以上）／執行中（≥50%）／尚有餘額／未登錄 */
+let FIN = {}, FF = { y: '', q: '', s: 'all' };
+const FNORM = { '雜支': '雜費', '雜支費': '雜費', '教學助理': '教學助理費' };
+const pct = x => x == null || !isFinite(x) ? '—' : (x * 100).toFixed(1) + '%';
+const fpill = ([t, c]) => `<span class="pill ${{ red: 'bad', orange: 'warn', green: 'ok', blue: '', grey: 'mute' }[c]}">${esc(t)}</span>`;
+function finCalc(p) {
+  const f = FIN[p.code] || { items: [], claims: [] }, items = f.items || [], claims = f.claims || [];
+  const grant = Number(f.grant_amount ?? p.budget) || 0, plan = items.reduce((a, i) => a + i.price * i.qty, 0), paid = claims.reduce((a, c) => a + Number(c.amount), 0);
+  const remain = grant - paid, use = grant ? paid / grant : null;
+  const sd = rocDate(p.start_roc), ed = rocDate(p.end_roc), now = Date.now();
+  const time = sd && ed && ed > sd ? Math.max(0, Math.min(1, (now - sd) / (ed - sd))) : null;
+  const byItem = {}; claims.forEach(c => byItem[c.item] = (byItem[c.item] || 0) + Number(c.amount));
+  const names = new Set(items.map(i => i.name)), orphan = claims.filter(c => !names.has(c.item)).reduce((a, c) => a + Number(c.amount), 0);
+  const has = items.length || claims.length;
+  let st = ['尚有餘額', 'green'];
+  if (!has) st = ['未登錄', 'grey'];
+  else if (remain < 0) st = ['超支', 'red'];
+  else if (use >= 0.9) st = ['即將用罄', 'orange'];
+  else if (time != null && time < 1 && time - (use || 0) >= 0.3) st = ['核銷落後', 'orange'];
+  else if (use >= 0.5) st = ['執行中', 'blue'];
+  const over = plan - grant;
+  const chk = !items.length ? ['未編列', 'grey'] : over > 0 ? ['超出 ' + money(over), 'red'] : over < 0 ? ['未編足 ' + money(-over), 'orange'] : ['相符', 'green'];
+  return { p, items, claims, grant, plan, paid, remain, use, time, byItem, orphan, st, chk, over, apply: f.apply_amount };
+}
+function fbar(use, time) {
+  const w = Math.max(0, Math.min(100, (use || 0) * 100)), c = use > 1 ? 'red' : use >= 0.9 ? 'orange' : '';
+  return `<div class="fbar" title="使用率 ${pct(use)}${time != null ? '・時間進度 ' + pct(time) : ''}"><i class="${c}" style="width:${w}%"></i>${time != null ? `<s style="left:${time * 100}%"></s>` : ''}</div>`;
+}
+async function loadFinData() {
+  const { data, error } = await sb.rpc('finance_overview'); if (error) throw new Error(errText(error));
+  FIN = Object.fromEntries((data || []).map(r => [r.code, r]));
+}
+function finRows() {
+  const q = FF.q.toLowerCase();
+  return PROJ.filter(p => (!FF.y || p.year === FF.y) && (!q || `${p.code} ${p.name} ${p.pi_name} ${p.unit}`.toLowerCase().includes(q)))
+    .map(finCalc).filter(r => {
+      switch (FF.s) { case 'plan': return r.chk[1] === 'red'; case 'warn': return ['red', 'orange'].includes(r.st[1]); case 'late': return r.st[0] === '核銷落後'; case 'none': return r.st[0] === '未登錄'; default: return true; }
+    }).sort((a, b) => a.p.code.localeCompare(b.p.code));
+}
+async function loadFin() {
+  const v = $('#v-fin'); v.innerHTML = '<div class="loading">載入中…</div>';
+  try { await Promise.all([ensureProj(), loadFinData()]); } catch (x) { v.innerHTML = `<div class="empty">${esc(x.message)}</div>`; return; }
+  const years = [...new Set(PROJ.map(p => p.year).filter(Boolean))].sort().reverse();
+  if (FF.y === '' && !loadFin.init) { const ys = years.filter(y => PROJ.some(p => p.year === y && FIN[p.code] && (FIN[p.code].items.length || FIN[p.code].claims.length))); FF.y = ys[0] || ''; loadFin.init = true; }
+  const base = PROJ.filter(p => !FF.y || p.year === FF.y).map(finCalc), rows = finRows();
+  const sum = k => base.reduce((a, r) => a + (r[k] || 0), 0), G = sum('grant'), P = sum('paid'), Pl = sum('plan');
+  const nPlan = base.filter(r => r.chk[1] === 'red').length, nWarn = base.filter(r => ['red', 'orange'].includes(r.st[1])).length, nLate = base.filter(r => r.st[0] === '核銷落後').length, nNone = base.filter(r => r.st[0] === '未登錄').length;
+  const tile = (n, t, c, f, sub) => `<button class="stile ${c} ${FF.s === f && f !== 'all' ? 'sel' : ''}" type="button" data-ff="${f}"><b>${n}</b><span>${t}${sub ? `<br><small>${sub}</small>` : ''}</span></button>`;
+  const agg = {};
+  base.forEach(r => { r.items.forEach(i => { const a = agg[i.name] = agg[i.name] || { n: 0, plan: 0, paid: 0 }; a.n++; a.plan += i.price * i.qty; }); r.claims.forEach(c => { const a = agg[c.item] = agg[c.item] || { n: 0, plan: 0, paid: 0 }; a.paid += Number(c.amount); }); });
+  const items = Object.entries(agg).sort((a, b) => b[1].plan - a[1].plan), maxPlan = Math.max(1, ...items.map(x => x[1].plan));
+  const yl = FF.y ? FF.y + ' 年度' : '全部年度';
+  v.innerHTML = `
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <div><h2 style="margin:0;font-size:20px">經費管理儀表板</h2><p class="hint" style="margin:2px 0 0">${esc(yl)}・核定金額取自計畫資料；已核銷以各筆核銷紀錄加總</p></div>
+      <div class="row"><label class="sr" for="fy2">年度</label><select id="fy2" style="width:auto"><option value="">全部年度</option>${years.map(y => `<option value="${y}" ${FF.y === y ? 'selected' : ''}>${y} 年度</option>`).join('')}</select>
+        ${canManage() ? '<button class="btn small ghost" id="fImp">匯入經費 Excel</button>' : ''}<button class="btn small ghost" id="fCsv">匯出 Excel</button>
+        <input type="file" id="fFile" accept=".xlsx,.xlsm,.xls" hidden></div>
+    </div>
+    <div class="stiles">${tile(base.length, '計畫數', '', 'all')}${tile(money(G), '核定總額（元）', '', 'all')}${tile(money(P), '已核銷（元）', 'blue', 'all', '整體使用率 ' + pct(G ? P / G : null))}${tile(money(G - P), '剩餘經費（元）', G - P < 0 ? 'red' : '', 'all')}
+      ${tile(nPlan, '編列超出核定', nPlan ? 'red' : '', 'plan', '請主持人調整')}${tile(nWarn, '超支／即將用罄／核銷落後', nWarn ? 'orange' : '', 'warn')}${tile(nLate, '核銷落後', nLate ? 'orange' : '', 'late')}${tile(nNone, '尚未登錄經費', '', 'none')}</div>
+    <div class="card" style="margin-bottom:14px;padding:14px 18px"><b>整體執行</b><span class="hint">　已核銷 ${money(P)} ／ 核定 ${money(G)} 元　編列合計 ${money(Pl)} 元</span>${fbar(G ? P / G : 0, null)}</div>
+    <div class="filters" style="grid-template-columns:2fr 1fr">
+      <div><label class="sr" for="fq2">搜尋</label><input id="fq2" type="search" placeholder="搜尋計畫、主持人、單位" value="${esc(FF.q)}"></div>
+      <div><label class="sr" for="fs2">篩選</label><select id="fs2">${[['all', '全部計畫'], ['plan', '編列超出核定'], ['warn', '超支／即將用罄／核銷落後'], ['late', '核銷落後'], ['none', '尚未登錄經費']].map(([k, n]) => `<option value="${k}" ${FF.s === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+    </div>
+    <p class="hint">共 ${rows.length} 件${canManage() ? '・點選計畫可編修編列與登錄核銷' : ''}</p>
+    <div class="tw"><table><thead><tr><th>計畫</th><th>主持人／單位</th><th class="num">核定</th><th class="num">編列</th><th class="num">已核銷</th><th class="num">剩餘</th><th style="min-width:150px">使用率<span class="muted">｜時間</span></th><th>狀態</th><th>編列檢核</th></tr></thead><tbody id="ft">
+      ${rows.map(r => `<tr class="click" tabindex="0" data-fin="${esc(r.p.code)}"><td><b>${esc(r.p.name)}</b><br><span class="muted">${esc(r.p.code)}・${esc(r.p.start_roc || '')}～${esc(r.p.end_roc || '')}</span></td>
+        <td>${esc(r.p.pi_name || '')}<br><span class="muted">${esc(r.p.unit || '')}</span></td>
+        <td class="num">${money(r.grant)}</td><td class="num">${r.items.length ? money(r.plan) : '—'}</td>
+        <td class="num">${money(r.paid)}${r.orphan ? `<br><span class="pill bad" title="核銷紀錄的項目名稱不在編列中">未對應 ${money(r.orphan)}</span>` : ''}</td>
+        <td class="num ${r.remain < 0 ? 'neg' : ''}">${money(r.remain)}</td>
+        <td>${fbar(r.use, r.time)}<span class="muted" style="font-size:12px">${pct(r.use)}${r.time != null ? `｜時間 ${pct(r.time)}` : ''}</span></td><td>${fpill(r.st)}</td><td>${fpill(r.chk)}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">沒有符合的計畫</td></tr>'}
+      </tbody>${rows.length ? `<tfoot><tr><td colspan="2"><b>合計（${rows.length} 件）</b></td>${['grant', 'plan', 'paid', 'remain'].map(k => `<td class="num"><b>${money(rows.reduce((a, r) => a + r[k], 0))}</b></td>`).join('')}<td colspan="3"><b>${pct(rows.reduce((a, r) => a + r.grant, 0) ? rows.reduce((a, r) => a + r.paid, 0) / rows.reduce((a, r) => a + r.grant, 0) : null)}</b></td></tr></tfoot>` : ''}</table></div>
+    <p class="hint">狀態：${fpill(['超支', 'red'])} 已核銷超過核定　${fpill(['即將用罄', 'orange'])} 使用率 ≥ 90%　${fpill(['核銷落後', 'orange'])} 時間進度比使用率多 30% 以上　${fpill(['執行中', 'blue'])} 使用率 ≥ 50%　${fpill(['尚有餘額', 'green'])}。使用率長條中的灰線為時間進度。</p>
+    <h2 style="margin:26px 0 4px;font-size:18px">經費項目分析</h2><p class="hint" style="margin:0 0 10px">${esc(yl)}各經費項目的編列與核銷，可作為下年度編列與審查參考。</p>
+    <div class="tw"><table><thead><tr><th>經費項目</th><th class="num">編列計畫數</th><th class="num">編列金額</th><th style="min-width:140px">占總編列</th><th class="num">已核銷</th><th class="num">執行率</th></tr></thead><tbody>
+      ${items.map(([n, a]) => `<tr><td>${esc(n)}</td><td class="num">${a.n || '—'}</td><td class="num">${money(a.plan)}</td><td><div class="fbar"><i style="width:${a.plan / maxPlan * 100}%"></i></div><span class="muted" style="font-size:12px">${pct(Pl ? a.plan / Pl : null)}</span></td><td class="num">${money(a.paid)}</td><td class="num">${a.plan ? pct(a.paid / a.plan) : (a.paid ? '<span class="pill bad">未編列</span>' : '—')}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">尚無資料</td></tr>'}
+    </tbody></table></div>`;
+  $('#fy2').onchange = e => { FF.y = e.target.value; loadFin(); };
+  $('#fs2').onchange = e => { FF.s = e.target.value; loadFin(); };
+  $('#fq2').oninput = e => { FF.q = e.target.value; clearTimeout(loadFin.t); loadFin.t = setTimeout(async () => { await loadFin(); const i = $('#fq2'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 300); };
+  v.querySelectorAll('[data-ff]').forEach(b => b.onclick = () => { FF.s = b.dataset.ff; loadFin(); });
+  $('#ft').onclick = e => { const r = e.target.closest('[data-fin]'); if (r) finDlg(r.dataset.fin); };
+  $('#ft').onkeydown = e => { const r = e.target.closest('[data-fin]'); if (r && e.key === 'Enter') finDlg(r.dataset.fin); };
+  $('#fCsv').onclick = async () => {
+    try {
+      await loadXLSX(); const rs = finRows();
+      const ws = XLSX.utils.json_to_sheet(rs.map(r => ({ 計畫編號: r.p.code, 計畫名稱: r.p.name, 年度: r.p.year, 主持人: r.p.pi_name, 單位: r.p.unit, 執行起日: r.p.start_roc, 執行迄日: r.p.end_roc,
+        申請金額: r.apply ?? '', 核定金額: r.grant, 編列合計: r.plan, '編列−核定': r.over, 已核銷: r.paid, 剩餘: r.remain, 使用率: r.use == null ? '' : (r.use * 100).toFixed(1) + '%', 時間進度: r.time == null ? '' : (r.time * 100).toFixed(1) + '%', 狀態: r.st[0], 編列檢核: r.chk[0] })));
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '經費管理'); XLSX.writeFile(wb, `經費管理_${stamp()}.xlsx`); toast(`已匯出 ${rs.length} 筆`);
+    } catch (x) { toast(x.message, 5000); }
+  };
+  if ($('#fImp')) { $('#fImp').onclick = () => $('#fFile').click(); $('#fFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) finImport(f); }; }
+}
+
+/* 單一計畫的經費視窗：編列（單價×數量）＋核銷登錄 */
+function finDlg(code) {
+  const p = PROJ.find(x => x.code === code); if (!p) return;
+  const ro = !canManage();
+  let items = null, apply = '', dirty = false;
+  const d = openDialog('<div id="fb"></div>', { wide: true });
+  const tryClose = () => { if (!dirty || confirm('編列尚未儲存，確定關閉？')) d.close(); };
+  d.addEventListener('click', e => { if (e.target === d) { e.stopImmediatePropagation(); tryClose(); } }, true);
+  const render = () => {
+    const r = finCalc(p);
+    if (!dirty) { items = r.items.map(i => ({ name: i.name, price: i.price, qty: i.qty })); apply = r.apply == null ? '' : String(r.apply); }
+    const names = [...new Set(Object.values(FIN).flatMap(f => (f.items || []).map(i => i.name)).concat(['講座鐘點費', '專家指導費', '臨時工資', '誤餐費', '茶水費', '雜費']))];
+    const planNow = items.reduce((a, i) => a + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
+    const chip = (t, v2, c) => `<div class="stat ${c || ''}" style="padding:10px 14px"><span>${t}</span><b style="font-size:18px">${v2}</b></div>`;
+    $('#fb', d).innerHTML = `
+      <div class="row" style="justify-content:space-between;align-items:flex-start"><div><h3>${esc(p.name)}</h3><p class="hint" style="margin:0">${esc(p.code)}・${esc(p.pi_name || '')}／${esc(p.unit || '')}・${esc(p.start_roc || '')}～${esc(p.end_roc || '')}</p></div><button class="btn small ghost" id="fdx">關閉</button></div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:14px 0 8px">${chip('申請金額', money(r.apply))}${chip('核定金額', money(r.grant))}${chip('編列合計', money(r.plan), r.chk[1] === 'red' ? 'alert' : '')}${chip('已核銷', money(r.paid))}${chip('剩餘經費', money(r.remain), r.remain < 0 ? 'alert' : '')}${chip('使用率', pct(r.use))}</div>
+      ${fbar(r.use, r.time)}<p class="hint" style="margin:4px 0 0">狀態 ${fpill(r.st)}　編列檢核 ${fpill(r.chk)}${r.time != null ? `　時間進度 ${pct(r.time)}` : ''}${r.grant ? '' : '　<span class="pill warn">尚未設定核定金額（請在計畫總覽的計畫資料設定）</span>'}</p>
+      ${r.orphan ? `<div class="banner warn" style="margin:10px 0 0">有 ${money(r.orphan)} 元的核銷，其項目名稱不在編列中（請修正核銷項目，或在編列新增該項目）。</div>` : ''}
+      <h4 class="sec-h">經費編列（主持人申請）</h4>
+      <div class="tw" style="box-shadow:none;border:1px solid var(--line)"><table class="fedit"><thead><tr><th>項目</th><th class="num">單價</th><th class="num">數量</th><th class="num">編列金額</th><th class="num">已核銷</th><th class="num">剩餘</th>${ro ? '' : '<th></th>'}</tr></thead><tbody>
+        ${items.map((i, k) => { const sub = (Number(i.price) || 0) * (Number(i.qty) || 0), pd = r.byItem[i.name] || 0; return `<tr>
+          <td>${ro ? esc(i.name) : `<input list="fnames" data-ie="${k}" data-f="name" value="${esc(i.name)}" aria-label="項目名稱">`}</td>
+          <td class="num">${ro ? money(i.price) : `<input class="n" data-ie="${k}" data-f="price" value="${esc(i.price)}" inputmode="decimal" aria-label="單價">`}</td>
+          <td class="num">${ro ? esc(i.qty) : `<input class="n" data-ie="${k}" data-f="qty" value="${esc(i.qty)}" inputmode="decimal" aria-label="數量" style="max-width:70px">`}</td>
+          <td class="num">${money(sub)}</td><td class="num">${money(pd)}</td><td class="num ${sub - pd < 0 ? 'neg' : ''}">${money(sub - pd)}</td>
+          ${ro ? '' : `<td><button class="btn small ghost" data-irm="${k}" aria-label="刪除此項目">刪除</button></td>`}</tr>`; }).join('') || '<tr><td colspan="7" class="empty">尚未編列</td></tr>'}
+      </tbody><tfoot><tr><td colspan="3"><b>編列合計</b>${planNow !== r.grant && items.length && r.grant ? `　<span class="pill ${planNow > r.grant ? 'bad' : 'warn'}">${planNow > r.grant ? '超出核定 ' + money(planNow - r.grant) : '未編足 ' + money(r.grant - planNow)}</span>` : ''}</td><td class="num"><b>${money(planNow)}</b></td><td class="num"><b>${money(r.paid)}</b></td><td class="num"><b>${money(planNow - r.paid)}</b></td>${ro ? '' : '<td></td>'}</tr></tfoot></table></div>
+      <datalist id="fnames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      ${ro ? '' : `<div class="toolbar" style="margin-top:10px"><button class="btn small ghost" id="fiAdd">＋新增項目</button>
+        <label for="fiApply" style="margin:0">申請金額</label><input id="fiApply" class="n" style="width:130px" value="${esc(apply)}" inputmode="decimal">
+        <button class="btn small" id="fiSave">${dirty ? '儲存編列（尚未儲存）' : '儲存編列'}</button><span class="err" id="fiErr" role="alert" style="margin:0"></span></div>
+      <h4 class="sec-h">登錄核銷</h4>
+      <div class="fclaim">
+        <div><label for="fcDate">日期</label><input id="fcDate" value="${rocToday()}"></div>
+        <div><label for="fcItem">項目</label><select id="fcItem">${items.filter(i => i.name).map(i => { const left = (Number(i.price) || 0) * (Number(i.qty) || 0) - (r.byItem[i.name] || 0); return `<option value="${esc(i.name)}">${esc(i.name)}（剩 ${money(left)}）</option>`; }).join('')}<option value="">（其他項目…）</option></select></div>
+        <div id="fcOtherL" hidden><label for="fcOther">其他項目名稱</label><input id="fcOther"></div>
+        <div><label for="fcPrice">單價</label><input id="fcPrice" inputmode="decimal"></div>
+        <div><label for="fcQty">數量</label><input id="fcQty" value="1" inputmode="decimal"></div>
+        <div><label for="fcAmt">總金額</label><input id="fcAmt" inputmode="decimal"></div>
+        <div><label for="fcV">單號</label><input id="fcV"></div>
+        <div><label for="fcNote">備註<span class="muted">（主持人看不到）</span></label><input id="fcNote"></div>
+        <div><button class="btn" id="fcGo" type="button">登錄</button></div>
+      </div>
+      <p class="hint" id="fcLeft" style="margin:6px 0 0"></p><div class="err" id="fcErr" role="alert"></div>`}
+      <h4 class="sec-h">核銷紀錄（${r.claims.length} 筆，合計 ${money(r.paid)} 元）</h4>
+      <div class="tw" style="box-shadow:none;border:1px solid var(--line)"><table><thead><tr><th>日期</th><th>項目</th><th class="num">單價</th><th class="num">數量</th><th class="num">總金額</th><th>單號</th><th>備註</th><th>登錄</th>${ro ? '' : '<th></th>'}</tr></thead><tbody>
+        ${r.claims.map(c => `<tr><td>${esc(c.date || '—')}</td><td>${esc(c.item || '')}${items.some(i => i.name === c.item) ? '' : ' <span class="pill bad">不在編列</span>'}</td><td class="num">${c.price != null ? money(c.price) : '—'}</td><td class="num">${c.qty != null ? esc(c.qty) : '—'}</td><td class="num">${money(c.amount)}</td><td>${esc(c.voucher || '')}</td><td>${esc(c.note || '')}</td><td class="muted" style="font-size:12px">${esc(c.by || '')}<br>${when(c.at)}</td>
+          ${ro ? '' : `<td><button class="btn small ghost" data-crm="${esc(c.id)}">刪除</button></td>`}</tr>`).join('') || '<tr><td colspan="9" class="empty">尚無核銷紀錄</td></tr>'}
+      </tbody></table></div>`;
+    $('#fdx', d).onclick = tryClose;
+    if (ro) return;
+    d.querySelectorAll('[data-ie]').forEach(inp => inp.onchange = () => { const i = items[+inp.dataset.ie]; i[inp.dataset.f] = inp.dataset.f === 'name' ? inp.value.trim() : inp.value.replace(/,/g, ''); dirty = true; render(); });
+    d.querySelectorAll('[data-irm]').forEach(b => b.onclick = () => { items.splice(+b.dataset.irm, 1); dirty = true; render(); });
+    $('#fiAdd', d).onclick = () => { items.push({ name: '', price: 0, qty: 1 }); dirty = true; render(); const l = d.querySelectorAll('[data-f="name"]'); if (l.length) l[l.length - 1].focus(); };
+    $('#fiApply', d).onchange = () => { apply = $('#fiApply', d).value.replace(/,/g, ''); dirty = true; render(); };
+    $('#fiSave', d).onclick = async () => {
+      const its = items.filter(i => i.name).map(i => ({ name: i.name, price: Number(i.price), qty: Number(i.qty) }));
+      if (its.some(i => !(i.price >= 0) || !(i.qty >= 0))) { $('#fiErr', d).textContent = '單價、數量需為數字'; return; }
+      const { error } = await sb.rpc('save_finance_plan', { p_code: code, p_items: its, p_apply: apply === '' ? null : Number(apply) });
+      if (error) { $('#fiErr', d).textContent = errText(error); return; }
+      dirty = false; await loadFinData(); render(); toast('編列已儲存');
+    };
+    const nv = id => { const x = $(id, d).value.replace(/,/g, '').trim(); return x === '' ? null : Number(x); };
+    const cur = () => $('#fcItem', d).value || $('#fcOther', d).value.trim();
+    const left = () => {
+      const name = cur(), it = items.find(i => i.name === name), amt = nv('#fcAmt') || 0, el = $('#fcLeft', d);
+      if (!name) { el.innerHTML = ''; return 0; }
+      if (!it) { el.innerHTML = `<span class="pill bad">不在編列</span> 「${esc(name)}」沒有編列預算，登錄後會列為未對應核銷`; return null; }
+      const pl = (Number(it.price) || 0) * (Number(it.qty) || 0), pd = r.byItem[name] || 0, after = pl - pd - amt;
+      el.innerHTML = `<b>${esc(name)}</b>　編列 ${money(pl)}　已核銷 ${money(pd)}　本次 ${money(amt)}　→　登錄後剩餘 <b class="${after < 0 ? 'neg' : ''}">${money(after)}</b> 元${after < 0 ? `　<span class="pill bad">超出編列 ${money(-after)}</span>` : ''}`;
+      return after;
+    };
+    const calc = () => { const pr = nv('#fcPrice'), q = nv('#fcQty'); if (pr != null && q != null && isFinite(pr * q)) $('#fcAmt', d).value = Math.round(pr * q * 100) / 100; left(); };
+    const pick = () => {
+      $('#fcOtherL', d).hidden = $('#fcItem', d).value !== '';
+      const it = items.find(i => i.name === $('#fcItem', d).value);
+      $('#fcPrice', d).value = it && Number(it.price) ? it.price : ''; $('#fcQty', d).value = 1;
+      if (it && Number(it.price)) calc(); else { $('#fcAmt', d).value = ''; left(); }
+    };
+    $('#fcItem', d).onchange = pick; $('#fcOther', d).oninput = left; $('#fcPrice', d).oninput = calc; $('#fcQty', d).oninput = calc;
+    $('#fcAmt', d).oninput = () => { $('#fcPrice', d).value = ''; left(); };
+    pick();
+    $('#fcGo', d).onclick = async () => {
+      $('#fcErr', d).textContent = '';
+      const item = cur(), price = nv('#fcPrice'), qty = nv('#fcQty'), amt = nv('#fcAmt'), date = $('#fcDate', d).value.trim();
+      if (!item) { $('#fcErr', d).textContent = '請選擇或輸入經費項目'; return; }
+      if (date && !rocDate(date)) { $('#fcErr', d).textContent = '日期格式：民國年/月/日，例如 115/10/21'; return; }
+      if (price != null && !(price >= 0)) { $('#fcErr', d).textContent = '單價需為數字'; return; }
+      if (qty != null && !(qty > 0)) { $('#fcErr', d).textContent = '數量需大於 0'; return; }
+      if (!(amt > 0)) { $('#fcErr', d).textContent = '總金額需大於 0（填單價與數量會自動計算）'; return; }
+      const after = left();
+      if (after != null && after < 0 && !confirm(`「${item}」登錄後將超出編列 ${money(-after)} 元，仍要登錄？`)) return;
+      const { error } = await sb.from('finance_claims').insert({ project_code: code, claim_date: date || null, item, price: price != null && qty != null ? price : null, qty: price != null && qty != null ? qty : null, amount: amt, voucher: $('#fcV', d).value.trim() || null, note: $('#fcNote', d).value.trim() || null });
+      if (error) { $('#fcErr', d).textContent = errText(error); return; }
+      await loadFinData(); render(); toast(after != null ? `核銷已登錄，「${item}」剩餘 ${money(after)} 元` : '核銷已登錄');
+    };
+    d.querySelectorAll('[data-crm]').forEach(b => b.onclick = async () => {
+      const c = r.claims.find(x => x.id === b.dataset.crm);
+      if (!confirm(`刪除此筆核銷？\n${c.date || ''} ${c.item} ${money(c.amount)} 元\n（刪除會記錄在操作紀錄）`)) return;
+      const { error } = await sb.from('finance_claims').delete().eq('id', c.id);
+      if (error) return toast(errText(error));
+      await loadFinData(); render(); toast('已刪除');
+    });
+  };
+  const close0 = d.close; d.close = () => { close0(); if (!$('#v-fin').hidden) loadFin(); };
+  render();
+}
+const rocToday = () => { const t = new Date(); return `${t.getFullYear() - 1911}/${t.getMonth() + 1}/${t.getDate()}`; };
+
+/* 匯入「經費管理 V2」Excel：主檔（序號→計畫編號、申請金額）＋ 計畫01…NN 工作表（項目、單價、數量、實際核銷欄）
+   只讀項目列；遇到「合計」即停止 */
+async function finImport(file) {
+  try {
+    await loadXLSX();
+    const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    const rowsOf = n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' });
+    const cv = v => String(v == null ? '' : v).trim(), num = v => { const n = parseFloat(cv(v).replace(/,/g, '')); return isFinite(n) ? n : 0; };
+    const CODE = /^CMUH-EDU\d{5}$/, seq = {};
+    wb.SheetNames.forEach(n => {
+      const rows = rowsOf(n), hi = rows.findIndex(r => r && r.some(c => cv(c) === '計畫編號') && r.some(c => cv(c) === '序號'));
+      if (hi < 0) return;
+      const h = rows[hi].map(cv), iS = h.indexOf('序號'), iC = h.indexOf('計畫編號'), iA = h.indexOf('申請金額');
+      rows.slice(hi + 1).forEach(r => { const k = parseInt(cv(r && r[iS]), 10), c = cv(r && r[iC]); if (k && CODE.test(c)) seq[k] = { code: c, apply: iA >= 0 && cv(r[iA]) !== '' ? num(r[iA]) : undefined }; });
+    });
+    const out = [], skip = [];
+    wb.SheetNames.filter(n => /^計畫\d+$/.test(n)).forEach(n => {
+      const rows = rowsOf(n), hi = rows.findIndex(r => r && cv(r[0]) === '項目');
+      if (hi < 0) { skip.push(n); return; }
+      const h = rows[hi].map(cv), iP = h.findIndex(x => x.startsWith('單價')), iQ = h.indexOf('數量'), cl = h.map((x, i) => x.startsWith('實際核銷') ? i : -1).filter(i => i >= 0);
+      let code = (seq[parseInt(n.slice(2), 10)] || {}).code;
+      if (!code) rows.forEach(r => { if (r) r.forEach((c, i) => { if (cv(c) === '計畫編號' && CODE.test(cv(r[i + 1]))) code = cv(r[i + 1]); }); });
+      if (!code) { skip.push(n); return; }
+      const items = [], claims = [];
+      for (const r of rows.slice(hi + 1)) {
+        const nm0 = cv(r && r[0]); if (nm0 === '合計') break; if (!nm0) continue;
+        const nm = FNORM[nm0] || nm0, pr = num(r[iP]), q = num(r[iQ]);
+        if (pr * q > 0) { const ex = items.find(i => i.name === nm); if (ex) { ex.price = (ex.price * ex.qty + pr * q); ex.qty = 1; } else items.push({ name: nm, price: pr, qty: q }); }
+        cl.forEach(i => { const a = num(r[i]); if (a > 0) { const m = h[i].match(/(\d{3})(\d{2})(\d{2})/); claims.push({ item: nm, amt: a, date: m ? `${m[1]}/${m[2]}/${m[3]}` : '', note: `由 Excel 轉入（${h[i].split(/\s/)[0]}）` }); } });
+      }
+      out.push({ code, apply: (seq[parseInt(n.slice(2), 10)] || {}).apply, items, claims });
+    });
+    if (!out.length) throw new Error('找不到「計畫01、計畫02…」格式的工作表，請確認是「經費管理 V2」格式的 Excel');
+    const tp = out.reduce((a, x) => a + x.items.reduce((b, i) => b + i.price * i.qty, 0), 0), tc = out.reduce((a, x) => a + x.claims.reduce((b, c) => b + c.amt, 0), 0);
+    const d = openDialog(`<h3>匯入經費 Excel</h3>
+      <p class="hint">檔案：${esc(file.name)}<br>共 ${out.length} 件計畫・編列合計 ${money(tp)} 元・核銷 ${out.reduce((a, x) => a + x.claims.length, 0)} 筆 ${money(tc)} 元${skip.length ? `<br>略過：${skip.map(esc).join('、')}` : ''}</p>
+      <div class="banner warn">匯入會<b>取代</b>這些計畫的「經費編列」與「先前由 Excel 轉入的核銷」；在系統中手動登錄的核銷會保留。</div>
+      <div class="tw pv" style="max-height:40vh"><table><thead><tr><th>計畫編號</th><th class="num">申請金額</th><th class="num">項目數</th><th class="num">編列</th><th class="num">核銷筆數</th><th class="num">核銷金額</th></tr></thead><tbody>
+        ${out.map(x => `<tr><td>${esc(x.code)}${PROJ.some(p => p.code === x.code) ? '' : ' <span class="pill bad">系統中沒有</span>'}</td><td class="num">${x.apply != null ? money(x.apply) : '—'}</td><td class="num">${x.items.length}</td><td class="num">${money(x.items.reduce((b, i) => b + i.price * i.qty, 0))}</td><td class="num">${x.claims.length}</td><td class="num">${money(x.claims.reduce((b, c) => b + c.amt, 0))}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="err" id="fiE" role="alert"></div>
+      <div class="acts"><button class="btn ghost" id="fiX">取消</button><button class="btn" id="fiOk">確認匯入</button></div>`, { wide: true });
+    $('#fiX', d).onclick = d.close;
+    $('#fiOk', d).onclick = async () => {
+      $('#fiOk', d).disabled = true;
+      const { data, error } = await sb.rpc('import_finance', { p_projects: out });
+      if (error) { $('#fiE', d).textContent = errText(error); $('#fiOk', d).disabled = false; return; }
+      d.close(); toast(`已匯入 ${data.count} 件、核銷 ${data.claims} 筆` + (data.missing.length ? `；系統中沒有：${data.missing.join('、')}` : ''), 6000); loadFin();
+    };
+  } catch (x) { toast('匯入失敗：' + x.message, 6000); }
+}
+
+/* ---------- 申請案審核 ---------- */
+let AF = 'submitted';
+async function loadApps() {
+  const v = $('#v-apps'); v.innerHTML = '<div class="loading">載入中…</div>';
+  await ensureProj();
+  const { data, error } = await sb.from('applications').select('*').neq('status', 'draft').order('created_at', { ascending: false });
+  if (error) { v.innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
+  const n = k => data.filter(a => a.status === k).length;
+  updAppBadge(n('submitted'));
+  const rows = data.filter(a => !AF || a.status === AF);
+  v.innerHTML = `
+    <div class="stiles">${[['submitted', '審核中', 'orange'], ['approved', '已核定', ''], ['rejected', '未核定', ''], ['', '全部', '']].map(([k, t, c]) => `<button class="stile ${c} ${AF === k ? 'sel' : ''}" data-af="${k}"><b>${k ? n(k) : data.length}</b><span>${t}</span></button>`).join('')}</div>
+    <p class="hint">主持人可登入後在「我的計畫」申請（可存草稿），尚未開通帳號的同仁可在 <a href="apply.html" target="_blank">免登入申請頁</a> 送出。核定後系統自動編號、建立計畫，並把主持人與共同主持人加入名冊。</p>
+    <div class="tw"><table><thead><tr><th>送出時間</th><th>主持人</th><th>單位</th><th>類別</th><th>計畫名稱</th><th>來源</th><th>狀態</th></tr></thead><tbody id="at2">
+      ${rows.map(a => { const [t, c] = APP_STATUS[a.status]; return `<tr class="click" tabindex="0" data-app="${a.id}"><td>${when(a.submitted_at || a.created_at)}</td><td>${esc(a.name)}<br><span class="muted">${esc(a.applicant_emp)}</span></td><td>${esc(a.unit || '')}</td><td>${esc(a.category || '')}</td><td>${esc(a.title)}</td>
+        <td>${a.source === 'public' ? '<span class="pill mute">免登入</span>' : '<span class="pill">登入申請</span>'}</td><td><span class="pill ${c}">${t}</span>${a.project_code ? `<br><span class="muted">${esc(a.project_code)}</span>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="7" class="empty">沒有申請案</td></tr>'}
+    </tbody></table></div>`;
+  v.querySelectorAll('[data-af]').forEach(b => b.onclick = () => { AF = b.dataset.af; loadApps(); });
+  const open = e => { const r = e.target.closest('[data-app]'); if (r) appDlg(data.find(a => a.id === +r.dataset.app)); };
+  $('#at2').onclick = open; $('#at2').onkeydown = e => { if (e.key === 'Enter') open(e); };
+}
+function updAppBadge(n) { const b = $('#appBadge'); if (!b) return; b.hidden = !n; b.textContent = n; }
+// 資格提醒（依系統資料，與舊系統同一套規則）
+function eligFor(emp, role) {
+  const E = String(emp || '').toUpperCase(); if (!E) return [];
+  const out = [], today = new Date(); today.setHours(0, 0, 0, 0);
+  PROJ.filter(p => p.pi_emp === E || (p.co_pi_emps || []).includes(E)).forEach(p => {
+    const o = OV[p.code] || {}, c = p.code.slice(-5);
+    if (o.closed) return;
+    if (p.ext) out.push({ bad: true, t: `${role}　${c}：展延中尚未結案。第十一條二款：展延期間不得提出新計畫申請，也不得擔任其他計畫共同主持人` });
+    const di = rocDate(o.interim_due);
+    if (di && !o.interim_done && di < today) { const n = Math.round((today - di) / 864e5); out.push(n > 30 ? { bad: true, t: `${role}　${c}：期中報告已逾期超過一個月（第十條：一年內不得再申請補助）` } : { t: `${role}　${c}：期中報告已逾期 ${n} 天（第十條）` }); }
+    const df = rocDate(o.final_due);
+    if (df && !o.final_sent && df < today && !p.ext) out.push({ t: `${role}　${c}：成果報告已逾期（第十二條）` });
+    if (p.pi_emp === E) out.push({ info: true, t: `${role}　${c}：目前主持中的計畫「${p.name}」` });
+  });
+  return out;
+}
+async function appDlg(a) {
+  if (!Object.keys(OV).length) await loadOverviewData();
+  const ro = !canManage() || a.status !== 'submitted';
+  const co = (a.co_members || []).map(s => ({ name: s.split('／')[0], emp: s.split('／')[1] }));
+  const el = [...eligFor(a.applicant_emp, '主持人'), ...co.flatMap((c, i) => eligFor(c.emp, `共同主持人 ${i + 1}`))];
+  const sim = similarProjects(a.title, PROJ);
+  const inRoster = await sb.rpc('roster_overview').then(r => (r.data || []).find(x => x.emp === a.applicant_emp));
+  const d = openDialog(`<p class="muted" style="margin:0">申請案 #${a.id}・${a.source === 'public' ? '免登入送出' : '登入申請'}・${when(a.submitted_at || a.created_at)}</p>
+    <h3>${esc(a.title)}</h3>
+    <dl class="kv" style="margin-top:12px">
+      <dt>計畫主持人</dt><dd>${esc(a.name)}（${esc(a.applicant_emp)}）${inRoster ? (inRoster.activated ? ' <span class="pill ok">已開通帳號</span>' : ' <span class="pill mute">在名冊、未開通</span>') : ' <span class="pill warn">不在名冊（核定後自動加入）</span>'}</dd>
+      <dt>聯絡</dt><dd>${esc(a.mail || '')}／${esc(a.tel || '')}</dd>
+      <dt>單位</dt><dd>${esc(a.unit || '')}（${esc(a.unit_code || '')}）</dd>
+      <dt>計畫類別</dt><dd>${esc(a.category || '')}</dd>
+      <dt>共同主持人</dt><dd>${co.map(c => `${esc(c.name)}／${esc(c.emp)}`).join('、') || '無'}</dd>
+      <dt>資格聲明</dt><dd>${a.elig ? '已勾選' : '<span class="pill bad">未勾選</span>'}</dd>
+      ${a.status !== 'submitted' ? `<dt>審核結果</dt><dd><span class="pill ${APP_STATUS[a.status][1]}">${APP_STATUS[a.status][0]}</span> ${esc(a.decision_note || '')}${a.project_code ? `・計畫編號 ${esc(a.project_code)}` : ''}</dd>` : ''}
+    </dl>
+    ${el.filter(x => !x.info).length ? `<div class="banner warn" style="margin-top:12px"><b>資格提醒</b>（依系統資料，正式資格由教學部判斷）${el.filter(x => !x.info).map(x => `<div>${x.bad ? '✕' : '！'} ${esc(x.t)}</div>`).join('')}</div>` : '<p class="hint" style="margin-top:12px">資格提醒：依系統資料，主持人與共同主持人沒有逾期或展延中的計畫。</p>'}
+    ${el.filter(x => x.info).length ? `<p class="hint">${el.filter(x => x.info).map(x => esc(x.t)).join('<br>')}</p>` : ''}
+    ${sim.length ? `<div class="card" style="box-shadow:none;border:1px solid var(--line);margin-top:10px"><b>相似計畫</b>${sim.map(x => `<div class="hint">${Math.round(x.s * 100)}%　${esc(x.p.code)} ${esc(x.p.name)}（${esc(x.p.pi_name || '')}）</div>`).join('')}</div>` : ''}
+    ${ro ? '<div class="acts"><button class="btn ghost" id="ax">關閉</button></div>' : `
+    <form id="adf" novalidate><h4 class="sec-h">核定資料</h4>${await projFields({ year: a.year, category: a.category })}
+      <label for="ad_note">備註／退回原因</label><input id="ad_note">
+      <div class="err" id="adE" role="alert"></div>
+      <div class="acts"><button type="button" class="btn ghost" id="ax">取消</button><button type="button" class="btn danger" id="adNo">退回</button><button class="btn" id="adOk">核定並建立計畫</button></div></form>`}`, { wide: true });
+  $('#ax', d).onclick = d.close;
+  if (ro) return;
+  const go = async approve => {
+    const p = Object.assign(pfVals(d), { note: $('#ad_note', d).value.trim() });
+    if (!approve && !p.note) { $('#adE', d).textContent = '退回時請在「備註／退回原因」填寫原因'; $('#ad_note', d).focus(); return; }
+    if (!approve && !confirm('確定退回這件申請？')) return;
+    const { data, error } = await sb.rpc('decide_application', { p_id: a.id, p_approve: approve, p });
+    if (error) { $('#adE', d).textContent = errText(error); return; }
+    d.close(); toast(approve ? `已核定，建立計畫 ${data}。記得到「主持人名冊」確認主持人的身分證後四碼` : '已退回', 6000); PROJ = []; loadApps();
+  };
+  $('#adf', d).onsubmit = e => { e.preventDefault(); go(true); };
+  $('#adNo', d).onclick = () => go(false);
+}
+
 /* ---------- 計畫流程：報告收件、展延審查、結案、留言 ---------- */
 async function reloadProject(code) {
   const { data } = await sb.from('projects')
-    .select('code,name,year,unit,pi_name,pi_emp,start_roc,end_roc,interim_due,ext_due,final_due,mid_done,final_done,ext,ext_request,case_officer,budget,note,updated_at,detail')
+    .select('code,name,year,unit,pi_name,pi_emp,co_pi_emps,category,theme,award,start_roc,end_roc,interim_due,ext_due,final_due,mid_done,final_done,ext,ext_request,case_officer,budget,note,updated_at,detail')
     .eq('code', code).single();
   const i = PROJ.findIndex(x => x.code === code); if (i >= 0) PROJ[i] = data; else PROJ.push(data);
   return data;
@@ -371,8 +1006,10 @@ async function loadFlow(d, p) {
       ${ro ? '' : `<div class="row" style="margin-top:10px"><button class="btn small" id="xa">核准展延</button><button class="btn small ghost" id="xr">退回</button></div>`}`
       : r ? `<h4 class="sec-h">展延申請</h4><p style="margin:0">${r.status === 'approved' ? '<span class="pill ok">已核准</span>' : '<span class="pill bad">未核准</span>'} 申請延至 ${esc(r.end)}${r.note ? `・${esc(r.note)}` : ''}</p>` : ''}
     ${!ro && !closed ? `<h4 class="sec-h">結案</h4><div class="row"><button class="btn small ghost" id="cz">確認結案</button><span class="hint">成果報告收件、經費核銷完成後再結案；結案後主持人會收到通知，公開頁顯示「已結案」。</span></div>` : closed ? '<h4 class="sec-h">結案</h4><p style="margin:0"><span class="pill ok">已結案</span></p>' : ''}
+    <h4 class="sec-h">投稿與發表</h4><div id="pubs"></div>
     <h4 class="sec-h">留言</h4><div id="th"></div>`;
   messageThread($('#th', d), p.code, { canPost: ME.role !== 'supervisor' });
+  pubEditor($('#pubs', d), p.code, p.detail?.pubs || [], canManage(), pubs => { p.detail = Object.assign({}, p.detail, { pubs }); });
   box.onclick = async e => {
     const dl = e.target.closest('[data-dl]'); if (dl) return downloadFile(dl.dataset.dl, dl.dataset.name);
     const rv = e.target.closest('[data-rv]');
@@ -631,7 +1268,9 @@ function changePw(forced) {
   const { data: ctx } = await sb.from('meta').select('value').eq('key', 'score_context').maybeSingle();
   SCORE_CTX = ctx ? ctx.value : null;
   const h = (location.hash || '#dash').slice(1);
+  await themes();
   show(h in LOADERS ? h : 'dash');
+  sb.from('applications').select('id', { count: 'exact', head: true }).eq('status', 'submitted').then(r => updAppBadge(r.count || 0));
   if (ME.user.app_metadata?.must_change_password) changePw(true);
 })();
 </script></body></html>

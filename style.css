@@ -85,3 +85,41 @@ tr.click{cursor:pointer}tr.click:hover td{background:#fff7ef}
 .badge{display:inline-flex;min-width:20px;height:20px;padding:0 6px;border-radius:99px;background:var(--red);color:#fff;font-size:12px;font-weight:700;align-items:center;justify-content:center}
 .todo{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 .todo li{display:flex;gap:10px;align-items:center;background:#fff;border-radius:12px;padding:10px 14px;box-shadow:var(--e1);font-size:14px;flex-wrap:wrap}
+
+/* 申請單 */
+.wiz{list-style:none;display:flex;gap:8px;margin:0 0 16px;padding:0;flex-wrap:wrap}
+.wiz li{display:flex;align-items:center;gap:8px;padding:6px 14px 6px 6px;border-radius:99px;background:#f3ede6;color:var(--onv);font-size:14px}
+.wiz li i{width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#fff;font-style:normal;font-weight:700}
+.wiz li.on{background:var(--p90);color:var(--p10);font-weight:700}.wiz li.on i{background:var(--p40);color:#fff}
+.wiz li.done i{background:var(--green);color:#fff}
+.aform .ast{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+.aform .af[data-k=category],.aform .af[data-k=title],.aform .af[data-k=co],.aform .af[data-k=elig],#a_sim,#a_sum,#a_elig{grid-column:1/-1}
+@media (max-width:640px){.aform .ast{grid-template-columns:1fr}}
+.af label i,.af .lb i{color:var(--red);font-style:normal;margin-left:2px}
+.af .lb{display:block;font-size:13px;font-weight:700;margin:14px 0 6px;color:var(--onv)}
+.af.bad input{border-color:var(--red)}
+.af .err{min-height:0;margin-top:4px}
+.radios{display:flex;gap:10px;flex-wrap:wrap}
+.radios label{display:flex;gap:6px;align-items:center;margin:0;font-weight:500;color:var(--on);border:1.5px solid var(--line);border-radius:12px;padding:8px 14px;cursor:pointer}
+.radios input{width:auto}
+.cogrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+label.chk{display:flex;gap:10px;align-items:flex-start;font-weight:500;color:var(--on);cursor:pointer;font-size:14px}
+label.chk input{width:auto;margin-top:4px;accent-color:var(--p40)}
+/* 經費 */
+.fbar{position:relative;height:10px;background:#eee4da;border-radius:99px;overflow:visible;margin:4px 0}
+.fbar i{display:block;height:100%;border-radius:99px;background:var(--p40)}.fbar i.red{background:var(--red)}.fbar i.orange{background:var(--orange)}
+.fbar s{position:absolute;top:-3px;width:2px;height:16px;background:#6b6258}
+td.num,th.num{text-align:right;white-space:nowrap}
+td.neg{color:var(--red);font-weight:700}
+.stiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:0 0 14px}
+.stile{background:#fff;border:0;border-radius:var(--r-md);box-shadow:var(--e1);padding:14px 16px;text-align:left;color:inherit}
+.stile b{display:block;font-size:22px}.stile span{font-size:13px;color:var(--onv)}
+.stile.sel{outline:3px solid var(--p80)}.stile.red b{color:var(--red)}.stile.orange b{color:var(--orange)}.stile.blue b{color:#1f6fb2}
+.fedit input{padding:6px 8px;border-radius:8px}.fedit input.n{text-align:right;max-width:120px}
+.fclaim{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;align-items:end}
+.fclaim label{margin:0 0 4px}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}
+.pill{white-space:nowrap}
+td.nw,th.nw{white-space:nowrap}
+.toolbar select{width:auto;min-width:130px}
+.aform .ast[hidden]{display:none}

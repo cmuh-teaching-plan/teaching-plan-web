@@ -126,3 +126,159 @@ async function loadXLSX() {
 }
 function saveBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 const stamp = () => { const d = new Date(); return `${d.getFullYear() - 1911}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; };
+
+/* ---------- 申請單（三步驟；已登入主持人與免登入共用） ---------- */
+const APPLY_CATS = ['全人健康照護', '能力導向教育(CBME)', '其他'];
+const APPLY_WINDOW = '依作業要點第四條：教學部每年 1–3 月公告；申請期間每年一次，2、3 月填具計畫申請單，4/1–5/31 繳交完整計畫書。實際日期以當年度公告為準。';
+const bigrams = (s) => { const t = String(s || '').replace(/[\s「」：:（）()，,、。]/g, '').toLowerCase(); const o = new Set(); for (let i = 0; i < t.length - 1; i++) o.add(t.slice(i, i + 2)); return o; };
+const jaccard = (a, b) => { if (!a.size || !b.size) return 0; let n = 0; a.forEach(x => { if (b.has(x)) n++; }); return n / (a.size + b.size - n); };
+function similarProjects(title, list, limit = 3) {
+  const b = bigrams(title); if (b.size < 3) return [];
+  return list.map(p => ({ p, s: jaccard(b, bigrams(p.name)) })).filter(x => x.s >= 0.2).sort((x, y) => y.s - x.s).slice(0, limit);
+}
+// 前端檢核（與資料庫 application_error 同一套規則）
+function applyErrors(v, keys) {
+  const e = {}, EMP = /^[A-Z]?\d{3,9}$/;
+  if (!v.name) e.name = '請填寫姓名';
+  if (!v.emp) e.emp = '請填寫員工代號'; else if (!EMP.test(v.emp)) e.emp = '格式應為 1 個英文字母加數字，例如 D11929';
+  if (!v.mail) e.mail = '請填寫信箱'; else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.mail)) e.mail = '信箱格式不正確';
+  if (!v.tel) e.tel = '請填寫聯絡電話'; else if (v.tel.replace(/\D/g, '').length < 3) e.tel = '電話或分機至少 3 碼';
+  if (!v.unit) e.unit = '請填寫所屬單位名稱';
+  if (!v.unit_code) e.unit_code = '請填寫單位代碼，例如 教學部(1K00)';
+  if (!v.category) e.category = '請選擇計畫類別';
+  if (!v.title) e.title = '請填寫計畫名稱'; else if (v.title.length < 6) e.title = '計畫名稱至少 6 個字';
+  const seen = [];
+  v.co.forEach((c, i) => {
+    const lab = `共同主持人 ${i + 1}`;
+    if (!c.name || !c.emp) e.co = `${lab} 的姓名與員工代號請一併填寫`;
+    else if (!EMP.test(c.emp)) e.co = `${lab} 的員工代號格式不正確`;
+    else if (c.emp === v.emp) e.co = `${lab} 不可與計畫主持人相同`;
+    else if (seen.includes(c.emp)) e.co = '兩位共同主持人的員工代號不可相同';
+    seen.push(c.emp);
+  });
+  if (!v.elig) e.elig = '請勾選資格聲明';
+  if (keys) Object.keys(e).forEach(k => { if (!keys.includes(k)) delete e[k]; });
+  return e;
+}
+const APPLY_STEPS = [['基本資料', ['name', 'emp', 'mail', 'tel', 'unit', 'unit_code']], ['計畫內容', ['category', 'title', 'co']], ['確認送出', ['elig']]];
+/* box：容器；opt.mode 'login'|'public'；opt.me {emp,name}；opt.draft 草稿；opt.projects 相似比對用；opt.elig(v) 回傳資格提醒陣列
+   opt.save(v, submit) 儲存/送出（回傳 Promise）；opt.done() 送出成功後 */
+function applyForm(box, opt) {
+  const d = opt.draft || {};
+  const co = (d.co_members || []).map(s => ({ name: s.split('／')[0], emp: s.split('／')[1] }));
+  let step = Math.min(d.draft_step || 0, 2), tmr = null;
+  const f = (k, label, inner, hint = '') => `<div class="af" data-k="${k}"><label for="a_${k}">${label}<i aria-hidden="true">*</i></label>${inner}<div class="err" role="alert"></div>${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
+  const inp = (k, v, ph = '', extra = '') => `<input id="a_${k}" value="${esc(v || '')}" placeholder="${esc(ph)}" autocomplete="off" ${extra}>`;
+  box.innerHTML = `
+    <div class="banner info" style="margin-bottom:14px">${APPLY_WINDOW}</div>
+    <ol class="wiz" aria-label="申請步驟">${APPLY_STEPS.map(([n], i) => `<li data-i="${i}"><i>${i + 1}</i><span>${n}</span></li>`).join('')}</ol>
+    <form class="aform" novalidate>
+      <div class="ast" data-s="0">
+        ${f('name', '1. 計畫主持人姓名', inp('name', d.name || opt.me?.name))}
+        ${f('emp', '2. 計畫主持人員工代號', inp('emp', opt.me?.emp || d.applicant_emp, '例如 D11929、T3831', opt.me ? 'readonly' : 'autocapitalize="characters"'), '<span id="a_empHint"></span>')}
+        ${f('mail', '3. 常用聯繫信箱或院內信箱', inp('mail', d.mail, '', 'type="email"'))}
+        ${f('tel', '4. 聯絡電話', inp('tel', d.tel, '手機或分機', 'type="tel"'))}
+        ${f('unit', '5. 所屬單位名稱', inp('unit', d.unit))}
+        ${f('unit_code', '6. 所屬單位代碼', inp('unit_code', d.unit_code, '例如 教學部(1K00)'))}
+      </div>
+      <div class="ast" data-s="1">
+        <div class="af" data-k="category"><span class="lb">7. 計畫類別<i aria-hidden="true">*</i></span><div class="radios" role="radiogroup">${APPLY_CATS.map(c => `<label><input type="radio" name="a_cat" value="${esc(c)}" ${d.category === c ? 'checked' : ''}>${esc(c)}</label>`).join('')}</div><div class="err" role="alert"></div></div>
+        ${f('title', '8. 計畫名稱', inp('title', d.title === '（未填）' ? '' : d.title), '建議先看下方「相似計畫提醒」，避免與已核定的計畫重複。')}
+        <div class="af" data-k="co"><span class="lb">共同主持人（選填；主持人含共同主持人以三人為限，第四條）</span>
+          <div class="cogrid">${[0, 1].map(i => `<input id="a_co${i}n" placeholder="共同主持人 ${i + 1} 姓名" value="${esc(co[i]?.name || '')}" aria-label="共同主持人 ${i + 1} 姓名"><input id="a_co${i}e" placeholder="共同主持人 ${i + 1} 員工代號" value="${esc(co[i]?.emp || '')}" aria-label="共同主持人 ${i + 1} 員工代號" autocapitalize="characters">`).join('')}</div>
+          <div class="err" role="alert"></div></div>
+        <div id="a_sim"></div>
+      </div>
+      <div class="ast" data-s="2">
+        <div id="a_sum"></div>
+        <div id="a_elig"></div>
+        <div class="af" data-k="elig"><label class="chk"><input type="checkbox" id="a_elig" ${d.elig ? 'checked' : ''}><span>本人為本院專任在職員工，職務已滿二年（第四條），並已了解申請受第十條、第十一條、第十二條、第十四條規定限制。<i aria-hidden="true">*</i></span></label><div class="err" role="alert"></div></div>
+        ${opt.mode === 'public' ? '<input id="a_web" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px">' : ''}
+      </div>
+      <div class="err" id="a_err" role="alert"></div>
+      <div class="acts" style="justify-content:space-between">
+        <button type="button" class="btn ghost" id="a_prev">上一步</button>
+        <span class="row">${opt.mode === 'login' ? '<span class="hint" id="a_saved"></span><button type="button" class="btn ghost" id="a_save">儲存草稿</button>' : ''}<button class="btn" id="a_next">下一步</button></span>
+      </div>
+    </form>`;
+  const $a = (s) => box.querySelector(s);
+  const val = () => ({
+    name: $a('#a_name').value.trim(), emp: $a('#a_emp').value.trim().toUpperCase(), mail: $a('#a_mail').value.trim(), tel: $a('#a_tel').value.trim(),
+    unit: $a('#a_unit').value.trim(), unit_code: $a('#a_unit_code').value.trim(), category: ($a('input[name=a_cat]:checked') || {}).value || '',
+    title: $a('#a_title').value.trim(), elig: $a('#a_elig').checked, step,
+    co: [0, 1].map(i => ({ name: $a(`#a_co${i}n`).value.trim(), emp: $a(`#a_co${i}e`).value.trim().toUpperCase() })).filter(c => c.name || c.emp),
+    website: $a('#a_web') ? $a('#a_web').value : ''
+  });
+  const showErr = (errs) => box.querySelectorAll('.af').forEach(el => { const m = errs[el.dataset.k]; el.classList.toggle('bad', !!m); el.querySelector('.err').textContent = m || ''; });
+  const sim = () => {
+    const s = similarProjects($a('#a_title').value, opt.projects || []);
+    $a('#a_sim').innerHTML = s.length ? `<div class="card" style="box-shadow:none;border:1px solid var(--line);margin-top:10px"><b>相似計畫提醒</b><span class="hint">（供參考，不影響送出）</span>${s.map(x => `<div class="hint" style="margin-top:6px">${Math.round(x.s * 100)}%　${esc(x.p.code)} ${esc(x.p.name)}（${esc(x.p.pi_name || '')}）</div>`).join('')}</div>` : '';
+  };
+  const draw = () => {
+    box.querySelectorAll('.wiz li').forEach(li => { const i = +li.dataset.i; li.className = i === step ? 'on' : i < step ? 'done' : ''; li.querySelector('i').textContent = i < step ? '✓' : i + 1; });
+    box.querySelectorAll('.ast').forEach(el => el.hidden = +el.dataset.s !== step);
+    $a('#a_prev').style.visibility = step ? 'visible' : 'hidden';
+    $a('#a_next').textContent = step === 2 ? '送出申請' : '下一步';
+    if (step === 1) sim();
+    if (step === 2) {
+      const v = val();
+      $a('#a_sum').innerHTML = `<div class="card" style="box-shadow:none;background:var(--p95);margin-bottom:12px"><h4 style="margin:0 0 8px">請確認以下內容</h4><dl class="kv">
+        ${[['計畫主持人', `${v.name}（${v.emp}）`], ['聯絡', `${v.mail}／${v.tel}`], ['單位', `${v.unit}（${v.unit_code}）`], ['計畫類別', v.category], ['計畫名稱', v.title], ['共同主持人', v.co.map(c => `${c.name}／${c.emp}`).join('、') || '無']].map(([k, x]) => `<dt>${k}</dt><dd>${esc(x)}</dd>`).join('')}</dl></div>`;
+      const el = opt.elig ? opt.elig(v) : [];
+      $a('#a_elig').innerHTML = el.length ? `<div class="banner warn">${el.map(x => `<div>${x.bad ? '✕' : '！'} ${esc(x.t)}</div>`).join('')}<div class="hint" style="margin-top:6px">依系統資料提醒，正式資格由教學部審核。</div></div>` : '';
+    }
+  };
+  const autosave = () => { if (opt.mode !== 'login') return; clearTimeout(tmr); tmr = setTimeout(async () => { try { await opt.save(val(), false); $a('#a_saved').textContent = '草稿已自動儲存 ' + new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }); } catch (x) {} }, 1200); };
+  $a('form').addEventListener('input', (e) => { if (e.target.id === 'a_title') { clearTimeout(sim.t); sim.t = setTimeout(sim, 250); } autosave(); });
+  $a('form').addEventListener('change', autosave);
+  $a('#a_prev').onclick = () => { step = Math.max(0, step - 1); $a('#a_err').textContent = ''; draw(); };
+  if ($a('#a_save')) $a('#a_save').onclick = async () => { try { await opt.save(val(), false); toast('草稿已儲存（換電腦登入也能接著填）'); } catch (x) { $a('#a_err').textContent = x.message; } };
+  $a('form').onsubmit = async (e) => {
+    e.preventDefault(); $a('#a_err').textContent = '';
+    const v = val(), errs = applyErrors(v, APPLY_STEPS[step][1]);
+    showErr(errs);
+    if (Object.keys(errs).length) { const b = box.querySelector('.af.bad input, .af.bad'); b && b.focus && b.focus(); return; }
+    if (step < 2) { step++; draw(); autosave(); box.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    const all = applyErrors(v); showErr(all);
+    if (Object.keys(all).length) { $a('#a_err').textContent = '前面的步驟還有欄位需要修正'; return; }
+    const btn = $a('#a_next'); btn.disabled = true; btn.textContent = '送出中…';
+    try { await opt.save(v, true); opt.done && opt.done(v); }
+    catch (x) { $a('#a_err').textContent = x.message; btn.disabled = false; btn.textContent = '送出申請'; }
+  };
+  draw();
+}
+const APP_STATUS = { draft: ['草稿', 'mute'], submitted: ['審核中', 'warn'], approved: ['已核定', 'ok'], rejected: ['未核定', 'bad'] };
+
+/* ---------- 投稿與發表（第十二、十四條）：主持人本人與承辦人可登錄 ---------- */
+const PUB_KINDS = ['期刊', '研討會', '其他'], PUB_STATUS = ['規劃中', '投稿中', '已接受', '已刊登', '已發表', '未錄取'];
+function pubEditor(box, code, pubs, canEdit, onSaved) {
+  let rows = pubs.map(x => Object.assign({}, x)), editing = false;
+  const sel = (arr, v, k, i) => `<select data-pk="${k}" data-pi="${i}" aria-label="${k === 'kind' ? '類型' : '狀態'}">${arr.map(x => `<option ${x === v ? 'selected' : ''}>${x}</option>`).join('')}</select>`;
+  const draw = () => {
+    if (!editing) {
+      box.innerHTML = (rows.length ? `<ul class="files">${rows.map(x => `<li><span class="pill ${/已刊登|已發表/.test(x.status) ? 'ok' : x.status === '未錄取' ? 'mute' : 'warn'}">${esc(x.status)}</span>
+        <span class="fn">${x.link && /^https?:\/\//.test(x.link) ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}</span>
+        <span class="fm">${esc(x.kind)}${x.venue ? '・' + esc(x.venue) : ''}${x.date ? '・' + esc(x.date) : ''}</span></li>`).join('')}</ul>` : '<p class="muted" style="margin:0">尚無投稿或發表紀錄。</p>')
+        + (canEdit ? '<div class="row" style="margin-top:8px"><button class="btn small ghost" data-pe="1">登錄／修改投稿與發表</button><span class="hint">第十四條：結案後一年內投稿、二年內獲得刊登</span></div>' : '');
+      const b = box.querySelector('[data-pe]'); if (b) b.onclick = () => { editing = true; if (!rows.length) rows.push({ kind: '期刊', status: '投稿中' }); draw(); };
+      return;
+    }
+    box.innerHTML = `<div class="tw" style="box-shadow:none;border:1px solid var(--line)"><table class="fedit"><thead><tr><th>類型</th><th>題目</th><th>期刊或研討會</th><th>狀態</th><th>日期</th><th>連結</th><th></th></tr></thead><tbody>
+      ${rows.map((x, i) => `<tr><td>${sel(PUB_KINDS, x.kind, 'kind', i)}</td><td><input data-pk="title" data-pi="${i}" value="${esc(x.title || '')}" aria-label="題目"></td><td><input data-pk="venue" data-pi="${i}" value="${esc(x.venue || '')}" aria-label="期刊或研討會"></td>
+        <td>${sel(PUB_STATUS, x.status, 'status', i)}</td><td><input data-pk="date" data-pi="${i}" value="${esc(x.date || '')}" placeholder="115/12/1" style="max-width:110px" aria-label="日期"></td>
+        <td><input data-pk="link" data-pi="${i}" value="${esc(x.link || '')}" placeholder="https://" aria-label="連結"></td><td><button class="btn small ghost" data-prm="${i}">刪除</button></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="row" style="margin-top:8px"><button class="btn small ghost" data-padd="1">＋新增一筆</button><button class="btn small" data-psave="1">儲存</button><button class="btn small ghost" data-pcancel="1">取消</button><span class="err" role="alert" style="margin:0"></span></div>`;
+    box.querySelectorAll('[data-pk]').forEach(el => el.onchange = el.oninput = () => { rows[+el.dataset.pi][el.dataset.pk] = el.value; });
+    box.querySelectorAll('[data-prm]').forEach(b => b.onclick = () => { rows.splice(+b.dataset.prm, 1); draw(); });
+    box.querySelector('[data-padd]').onclick = () => { rows.push({ kind: '期刊', status: '投稿中' }); draw(); };
+    box.querySelector('[data-pcancel]').onclick = () => { rows = pubs.map(x => Object.assign({}, x)); editing = false; draw(); };
+    box.querySelector('[data-psave]').onclick = async () => {
+      const clean = rows.filter(x => (x.title || '').trim());
+      const { error } = await sb.rpc('save_pubs', { p_code: code, p_pubs: clean });
+      if (error) { box.querySelector('.err').textContent = errText(error); return; }
+      pubs = clean; rows = clean.map(x => Object.assign({}, x)); editing = false; draw(); toast('已儲存投稿與發表'); onSaved && onSaved(clean);
+    };
+  };
+  draw();
+}

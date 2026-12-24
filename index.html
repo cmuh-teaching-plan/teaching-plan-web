@@ -115,6 +115,8 @@ h2.sec{margin:28px 0 12px;font-size:18px}
 <header class="top"><div class="in">
   <a class="brand" href="#/">全院教學研究計畫查詢系統<br><span class="sub">歷年計畫資訊與執行成果公開查詢</span></a>
   <a class="lnk" id="navlink" href="#/stats">統計與成果專區</a>
+  <a class="lnk" href="guide.html">申請流程與作業要點</a>
+  <a class="lnk" href="apply.html">申請計畫</a>
   <a class="btn" href="login.html">登入</a>
 </div></header>
 <div id="app"><div class="loading">載入中…</div></div>
@@ -294,7 +296,7 @@ function viewDetail(code) {
         <tr><th scope="row">執行期間</th><td>${esc(p.start_roc || '—')} ～ ${esc(p.end_roc || '—')}${p.ext ? `<br><span class="muted">展延：${esc(p.ext)}</span>` : ''}</td></tr>
         <tr><th scope="row">計畫主題</th><td>${esc(p.theme || '—')}${p.category ? `／${esc(p.category)}` : ''}</td></tr>
         <tr><th scope="row">報告繳交</th><td>期中報告 ${rp.interim || yes(p.mid_done) ? '已繳' : '未繳'}・成果報告 ${rp.final || yes(p.final_done) ? '已繳' : '未繳'}</td></tr>
-        <tr><th scope="row">投稿／發表</th><td class="muted">尚無紀錄</td></tr>
+        <tr><th scope="row">投稿／發表</th><td>${(p.detail?.pubs || []).length ? p.detail.pubs.map(x => `${esc(x.status)}：${esc(x.title)}${x.venue ? `（${esc(x.venue)}）` : ''}`).join('<br>') : '<span class="muted">尚無紀錄</span>'}</td></tr>
       </tbody></table></div>
     </section>
 
@@ -323,6 +325,7 @@ function viewStats() {
   const RANK = { '特優': 0, '優選': 1, '佳作': 2 };
   const awards = ALL.filter(p => p.award).sort((a, b) => (b.year || '').localeCompare(a.year || '') || (RANK[a.award] ?? 9) - (RANK[b.award] ?? 9));
   const yr0 = c.years[0], yr1 = c.years[c.years.length - 1];
+  const pubs = ALL.flatMap(p => (p.detail?.pubs || []).filter(x => x.status !== '未錄取').map(x => ({ p, x }))).sort((a, b) => String(b.x.date).localeCompare(String(a.x.date)));
   $('#app').innerHTML = `<div class="wrap">
     <a class="back" href="#/">← 回到計畫查詢</a>
     <h1 class="pg" style="margin-top:10px">統計與成果專區</h1>
@@ -355,7 +358,9 @@ function viewStats() {
       <h3>${esc(p.name)}</h3><span class="m">${esc(p.pi_name || '')}｜${esc(p.unit || '')}</span>
       <a href="#/p/${encodeURIComponent(p.code)}">查看計畫詳情 →</a></div></article>`).join('')}</div>` : '<div class="ph">目前尚無獲獎紀錄</div>'}
     <h2 class="sec">投稿與發表</h2>
-    <div class="ph">計畫成果的投稿與發表紀錄，將由承辦人在後台登錄後列在這裡。</div>
+    ${pubs.length ? `<div class="box" style="overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr>${['狀態', '題目', '期刊或研討會', '日期', '計畫'].map(h => `<th style="text-align:left;padding:10px 14px;background:#F6F9FC;color:#486581;font-size:12.5px">${h}</th>`).join('')}</tr></thead><tbody>
+      ${pubs.map(({ p, x }) => `<tr style="border-top:1px solid var(--line)"><td style="padding:10px 14px"><span class="st ${/已刊登|已發表/.test(x.status) ? 'done' : 'run'}">${esc(x.status)}</span></td><td style="padding:10px 14px">${x.link && /^https?:\/\//.test(x.link) ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}<br><span class="muted" style="font-size:12.5px">${esc(x.kind)}</span></td><td style="padding:10px 14px">${esc(x.venue || '—')}</td><td style="padding:10px 14px">${esc(x.date || '—')}</td><td style="padding:10px 14px"><a href="#/p/${encodeURIComponent(p.code)}">${esc(p.code)}</a><br><span class="muted" style="font-size:12.5px">${esc(p.pi_name || '')}</span></td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="ph">目前尚無投稿或發表紀錄。計畫主持人結案後可在「我的計畫」登錄（第十四條：結案後一年內投稿、二年內刊登）。</div>'}
   </div>`;
 }
 

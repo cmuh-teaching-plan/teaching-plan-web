@@ -9,7 +9,8 @@
 .dl div{background:var(--p95);border-radius:12px;padding:10px 14px;font-size:13.5px}
 .dl b{display:block;font-size:15px}
 .bar{height:8px;background:#eee4da;border-radius:99px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--p40)}
-</style></head><body>
+</style><link rel="stylesheet" href="theme.css">
+</head><body>
 <header class="top"><div class="in">
   <a class="brand" href="pi.html">我的教學改進計畫</a>
   <span class="who" id="who"></span>
@@ -19,6 +20,7 @@
 </div></header>
 <main class="main">
   <div id="todo"></div>
+  <div id="apps"></div>
   <div class="card" style="margin-bottom:20px">
     <form id="nf" class="row" style="align-items:flex-end">
       <div style="flex:1;min-width:220px"><label for="nm" style="margin-top:0">通知信箱</label><input id="nm" type="email" placeholder="接收教學部通知的 email"></div>
@@ -40,22 +42,68 @@ function due(label, s, isDone) {
   return `<div>${label}<b>${esc(s)} ${tag}</b></div>`;
 }
 async function financeBlock(code) {
-  const [{ data: f }, { data: items }, { data: claims }] = await Promise.all([
-    sb.from('finance').select('approved').eq('project_code', code).maybeSingle(),
-    sb.from('finance_items').select('name,price,qty').eq('project_code', code).order('sort'),
-    sb.rpc('pi_finance_claims', { p_code: code })
-  ]);
-  if (!f && !(items || []).length) return '';
-  const plan = (items || []).reduce((a, i) => a + i.price * i.qty, 0);
-  const used = (claims || []).reduce((a, c) => a + Number(c.amount), 0);
-  const cap = f?.approved || plan || 0, pct = cap ? Math.min(100, Math.round(used / cap * 100)) : 0;
-  return `<h4 style="margin:16px 0 6px">經費</h4>
-    <div class="dl"><div>核定<b>${money(f?.approved)} 元</b></div><div>編列<b>${money(plan)} 元</b></div><div>已核銷<b>${money(used)} 元</b></div><div>剩餘<b>${money(cap - used)} 元</b></div></div>
-    <div class="hint">使用率 ${pct}%</div><div class="bar" aria-hidden="true"><i style="width:${pct}%"></i></div>`;
+  const [{ data: f }, { data: claims }] = await Promise.all([sb.rpc('pi_finance', { p_code: code }), sb.rpc('pi_finance_claims', { p_code: code })]);
+  if (!f || (!f.items.length && !(claims || []).length)) return '';
+  const plan = f.items.reduce((a, i) => a + i.price * i.qty, 0), paid = Number(f.paid) || 0;
+  const cap = Number(f.grant) || plan || 0, use = cap ? paid / cap : 0;
+  const by = {}; (claims || []).forEach(c => by[c.item] = (by[c.item] || 0) + Number(c.amount));
+  return `<h4 class="sec-h">我的計畫經費</h4>
+    <div class="dl"><div>核定金額<b>${money(f.grant)} 元</b></div>${f.apply != null ? `<div>申請金額<b>${money(f.apply)} 元</b></div>` : ''}<div>編列合計<b>${money(plan)} 元</b></div><div>已核銷<b>${money(paid)} 元</b></div><div>剩餘<b class="${cap - paid < 0 ? 'neg' : ''}">${money(cap - paid)} 元</b></div></div>
+    <div class="hint">使用率 ${Math.round(use * 100)}%</div><div class="fbar" aria-hidden="true"><i class="${use > 1 ? 'red' : use >= .9 ? 'orange' : ''}" style="width:${Math.min(100, use * 100)}%"></i></div>
+    <details style="margin-top:10px"><summary class="linkbtn">各項目編列與核銷明細</summary>
+      <div class="tw" style="margin-top:8px;box-shadow:none;border:1px solid var(--line)"><table><thead><tr><th>項目</th><th class="num">單價</th><th class="num">數量</th><th class="num">編列</th><th class="num">已核銷</th><th class="num">剩餘</th></tr></thead><tbody>
+      ${f.items.map(i => { const pl = i.price * i.qty, pd = by[i.name] || 0; return `<tr><td>${esc(i.name)}</td><td class="num">${money(i.price)}</td><td class="num">${esc(i.qty)}</td><td class="num">${money(pl)}</td><td class="num">${money(pd)}</td><td class="num ${pl - pd < 0 ? 'neg' : ''}">${money(pl - pd)}</td></tr>`; }).join('')}
+      </tbody></table></div>
+      ${(claims || []).length ? `<h5 style="margin:12px 0 6px">核銷紀錄</h5><div class="tw" style="box-shadow:none;border:1px solid var(--line)"><table><thead><tr><th>日期</th><th>項目</th><th class="num">金額</th><th>單號</th></tr></thead><tbody>
+        ${claims.map(c => `<tr><td>${esc(c.claim_date || '—')}</td><td>${esc(c.item || '')}</td><td class="num">${money(c.amount)}</td><td>${esc(c.voucher || '')}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    </details>`;
+}
+
+/* ---------- 我的申請案＋線上申請 ---------- */
+let TODO = [];
+function eligFromTodo() {
+  const out = [], t = new Date(); t.setHours(0, 0, 0, 0);
+  PROJS.forEach(p => {
+    const td = TODO.find(x => x.code === p.code) || {}, c = p.code.slice(-5);
+    if (done(p.final_done)) return;
+    if (p.ext) out.push({ bad: true, t: `${c}：展延中尚未結案。第十一條二款：展延期間不得提出新計畫申請，也不得擔任其他計畫共同主持人` });
+    const di = rocDate(td.interim_due), df = rocDate(td.final_due);
+    if (di && !td.mid_done && di < t) { const n = Math.round((t - di) / 864e5); out.push(n > 30 ? { bad: true, t: `${c}：期中報告已逾期超過一個月。第十條：得停止計畫執行，主持人一年內不得再申請補助` } : { t: `${c}：期中報告已逾期 ${n} 天（第十條）` }); }
+    if (df && !td.final_sent && df < t && !p.ext) out.push({ t: `${c}：成果報告已逾期（第十二條）` });
+  });
+  return out;
+}
+async function loadApps() {
+  const { data: apps } = await sb.from('applications').select('id,title,status,category,created_at,submitted_at,decided_at,decision_note,project_code,co_members,name,mail,tel,unit,unit_code,elig,draft_step,applicant_emp').order('created_at', { ascending: false });
+  const list = (apps || []).filter(a => a.status !== 'draft'), draft = (apps || []).find(a => a.status === 'draft');
+  $('#apps').innerHTML = `<div class="card" style="margin-bottom:20px">
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0;font-size:18px">我的申請案</h2><button class="btn small" id="newApp">${draft ? '繼續填寫草稿' : '申請新計畫'}</button></div>
+    ${list.length ? `<ul class="files">${list.map(a => { const [t, c] = APP_STATUS[a.status]; return `<li><span class="pill ${c}">${t}</span><span class="fn">${esc(a.title)}</span>
+      <span class="fm">${esc(a.category || '')}・送出 ${when(a.submitted_at || a.created_at)}</span>
+      <span class="fa">${a.status === 'approved' ? `計畫編號 <b>${esc(a.project_code)}</b>` : a.status === 'rejected' ? `<span class="fm">${esc(a.decision_note || '')}</span>` : a.status === 'submitted' && !draft ? `<button class="btn small ghost" data-wd="${a.id}">撤回修改</button>` : ''}</span></li>`; }).join('')}</ul>`
+      : `<p class="muted" style="margin:10px 0 0">${draft ? '您有一份尚未送出的申請草稿。' : '目前沒有申請紀錄。'}</p>`}
+    <div id="wizBox" style="margin-top:16px" hidden></div></div>`;
+  $('#newApp').onclick = async () => {
+    const box = $('#wizBox'); box.hidden = false; $('#newApp').hidden = true;
+    const { data: pub } = await sb.rpc('list_public_projects');
+    applyForm(box, {
+      mode: 'login', me: { emp: ME.emp, name: ME.name }, draft, projects: pub || [], elig: eligFromTodo,
+      save: async (v, submit) => { const { error } = await sb.rpc('save_application', { p: v, p_submit: submit }); if (error) throw new Error(errText(error)); },
+      done: () => { toast('申請已送出，教學部審核後會通知您', 5000); loadApps(); loadTodo(); }
+    });
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  $('#apps').querySelectorAll('[data-wd]').forEach(b => b.onclick = async () => {
+    if (!confirm('撤回後會變回草稿，可以修改後再送出。要撤回嗎？')) return;
+    const { error } = await sb.rpc('withdraw_application', { p_id: +b.dataset.wd });
+    if (error) return toast(errText(error));
+    toast('已撤回為草稿'); loadApps();
+  });
 }
 /* ---------- 首頁待辦 ---------- */
 async function loadTodo() {
   const { data } = await sb.rpc('pi_todo');
+  TODO = data || [];
   const items = [];
   (data || []).forEach(t => {
     const nm = `<b>${esc(t.code)}</b> ${esc(t.name)}`;
@@ -101,6 +149,7 @@ function extBlock(p, closed) {
   if (!st && !can) return '';
   return `<h4 class="sec-h">展延申請</h4>${st}${can ? `<div class="row" style="margin-top:10px"><button class="btn small ghost" data-ext="1">申請展延</button></div>` : ''}`;
 }
+const eff = (p) => TODO.find(x => x.code === p.code) || { interim_due: p.interim_due, final_due: p.final_due, mid_done: done(p.mid_done) };
 async function projectCard(p, unread) {
   const closed = done(p.final_done);
   return `<article class="card pj" data-code="${esc(p.code)}">
@@ -108,34 +157,38 @@ async function projectCard(p, unread) {
     <h3>${esc(p.name)}</h3>
     <div class="dl">
       <div>執行期間<b>${esc(p.start_roc || '')} ～ ${esc(p.end_roc || '')}</b></div>
-      ${due('期中報告', p.interim_due, done(p.mid_done))}
-      ${due('成果報告', p.final_due, closed)}
+      ${due('期中報告', eff(p).interim_due, eff(p).mid_done)}
+      ${due(p.ext ? '成果報告（展延後）' : '成果報告', eff(p).final_due, closed)}
       ${p.ext ? `<div>展延<b>${esc(p.ext)}</b></div>` : ''}
     </div>
     ${await reportBlock(p, closed)}
     ${extBlock(p, closed)}
+    <h4 class="sec-h">投稿與發表</h4><div class="pubs" data-pubs='${esc(JSON.stringify(p.detail?.pubs || []))}'></div>
     <details class="chat" style="margin-top:18px"><summary class="sec-h" style="cursor:pointer;margin:0">與教學部留言 ${unread ? `<span class="badge" aria-label="${unread} 則未讀">${unread}</span>` : ''}</summary><div class="thread" style="margin-top:10px"></div></details>
     ${await financeBlock(p.code)}
     <input type="file" hidden accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.zip">
   </article>`;
 }
 let PROJS = [];
+function initPubs() { $$('#list .pubs[data-pubs]').forEach(b => { const code = b.closest('article').dataset.code; const pubs = JSON.parse(b.dataset.pubs || '[]'); b.removeAttribute('data-pubs'); pubEditor(b, code, pubs, true, (np) => { const p = PROJS.find(x => x.code === code); p.detail = Object.assign({}, p.detail, { pubs: np }); }); }); }
 async function loadProjects() {
   const [{ data, error }, { data: un }] = await Promise.all([
-    sb.from('projects').select('code,name,year,unit,pi_emp,co_pi_emps,start_roc,end_roc,interim_due,final_due,mid_done,final_done,ext,ext_request').order('code', { ascending: false }),
+    sb.from('projects').select('code,name,year,unit,pi_emp,co_pi_emps,start_roc,end_roc,interim_due,final_due,mid_done,final_done,ext,ext_request,detail').order('code', { ascending: false }),
     sb.rpc('my_unread')]);
   if (error) { $('#list').innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
   if (!data.length) { $('#list').innerHTML = '<div class="card empty">目前沒有您主持或共同主持的計畫。</div>'; return; }
   PROJS = data;
   const um = Object.fromEntries((un || []).map(x => [x.project_code, x.unread]));
   $('#list').innerHTML = (await Promise.all(data.map(p => projectCard(p, um[p.code] || 0)))).join('');
+  initPubs();
 }
 async function refreshOne(code) {
-  const { data } = await sb.from('projects').select('code,name,year,unit,pi_emp,co_pi_emps,start_roc,end_roc,interim_due,final_due,mid_done,final_done,ext,ext_request').eq('code', code).single();
+  const { data } = await sb.from('projects').select('code,name,year,unit,pi_emp,co_pi_emps,start_roc,end_roc,interim_due,final_due,mid_done,final_done,ext,ext_request,detail').eq('code', code).single();
   const i = PROJS.findIndex(x => x.code === code); PROJS[i] = data;
   const el = $(`article[data-code="${CSS.escape(code)}"]`);
   const wasOpen = el.querySelector('details.chat').open;
   el.outerHTML = await projectCard(data, 0);
+  initPubs();
   if (wasOpen) { const n = $(`article[data-code="${CSS.escape(code)}"] details.chat`); n.open = true; }
   loadTodo();
 }
@@ -214,6 +267,6 @@ $('#list').addEventListener('toggle', e => {
       d.close(); toast('密碼已更新');
     };
   };
-  await Promise.all([loadTodo(), loadProjects()]);
+  await loadTodo(); await loadProjects(); loadApps();
 })();
 </script></body></html>
