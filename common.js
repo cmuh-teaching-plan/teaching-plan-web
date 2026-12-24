@@ -70,3 +70,59 @@ function daysLeft(s) {
 }
 const done = (v) => v === true || (v && typeof v === 'object');
 const money = (n) => (n == null ? '—' : Number(n).toLocaleString('zh-TW'));
+
+/* ---------- 檔案上傳／下載（私有空間 reports，路徑：計畫編號/隨機id.副檔名） ---------- */
+const KIND_NAME = { interim: '期中報告', final: '成果報告', ext: '展延申請附件', chat: '留言附件' };
+const FILE_OK = /\.(pdf|docx?|pptx?|xlsx?|zip)$/i;
+async function uploadFile(code, kind, file) {
+  if (!FILE_OK.test(file.name)) throw new Error('只接受 PDF、Word、PowerPoint、Excel 或 ZIP 檔');
+  if (file.size > 30 * 1024 * 1024) throw new Error('檔案超過 30 MB，請壓縮後再上傳');
+  const ext = file.name.split('.').pop().toLowerCase();
+  const path = `${code}/${crypto.randomUUID()}.${ext}`;
+  const { error: e1 } = await sb.storage.from('reports').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+  if (e1) throw new Error(/mime|type/i.test(e1.message) ? '不支援這種檔案格式' : errText(e1));
+  const { data, error: e2 } = await sb.from('uploads').insert({ project_code: code, kind, storage_path: path, file_name: file.name, size_bytes: file.size }).select('id').single();
+  if (e2) throw new Error(errText(e2));
+  return data.id;
+}
+async function downloadFile(path, name) {
+  const { data, error } = await sb.storage.from('reports').createSignedUrl(path, 120, { download: name });
+  if (error) return toast(errText(error));
+  location.href = data.signedUrl;
+}
+const fileSize = (n) => n == null ? '' : n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const when = (t) => t ? new Date(t).toLocaleString('zh-TW', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+
+/* ---------- 留言串（計畫內）：canPost=false 時唯讀 ---------- */
+async function messageThread(box, code, { canPost = true, onRead } = {}) {
+  box.innerHTML = '<div class="loading">載入留言…</div>';
+  const { data, error } = await sb.from('messages').select('id,author_name,author_role,author_uid,body,created_at').eq('project_code', code).order('id');
+  if (error) { box.innerHTML = `<div class="err">${esc(errText(error))}</div>`; return; }
+  const { data: { session } } = await sb.auth.getSession();
+  const me = session?.user?.id;
+  box.innerHTML = `<div class="msgs" role="log" aria-live="polite">${data.length ? data.map(m => `
+      <div class="msg ${m.author_role === 'system' ? 'sys' : m.author_uid === me ? 'mine' : ''}">
+        <div class="mh"><b>${esc(m.author_role === 'system' ? '系統通知' : m.author_name || '')}</b>${m.author_role === 'system' && m.author_name ? `<span>（${esc(m.author_name)}）</span>` : m.author_role === 'staff' ? '<span>教學部</span>' : m.author_role === 'pi' ? '<span>計畫主持人</span>' : ''}<time>${when(m.created_at)}</time></div>
+        <div class="mb">${esc(m.body)}</div></div>`).join('') : '<p class="muted" style="margin:0">還沒有留言。</p>'}</div>
+    ${canPost ? `<form class="mf"><label class="sr" for="mt-${esc(code)}">留言內容</label><textarea id="mt-${esc(code)}" rows="2" maxlength="4000" placeholder="輸入留言…"></textarea><button class="btn">送出</button></form><div class="err" role="alert"></div>` : ''}`;
+  const list = box.querySelector('.msgs'); list.scrollTop = list.scrollHeight;
+  await sb.rpc('mark_read', { p_code: code }); onRead && onRead();
+  if (!canPost) return;
+  box.querySelector('.mf').onsubmit = async (e) => {
+    e.preventDefault();
+    const t = box.querySelector('textarea'), body = t.value.trim(); if (!body) return;
+    const btn = box.querySelector('.mf .btn'); btn.disabled = true;
+    const { error } = await sb.from('messages').insert({ project_code: code, body });
+    btn.disabled = false;
+    if (error) { box.querySelector('.err').textContent = errText(error); return; }
+    messageThread(box, code, { canPost, onRead });
+  };
+}
+
+/* ---------- Excel 匯出（需要時才載入元件） ---------- */
+async function loadXLSX() {
+  if (window.XLSX) return;
+  await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.onload = ok; s.onerror = () => no(new Error('無法載入 Excel 元件，請確認網路')); document.head.appendChild(s); });
+}
+function saveBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+const stamp = () => { const d = new Date(); return `${d.getFullYear() - 1911}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; };

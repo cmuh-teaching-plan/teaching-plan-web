@@ -18,7 +18,7 @@
   <button type="button" id="out">登出</button>
 </div></header>
 <main class="main">
-  <div class="banner info">申請計畫、上傳期中／展延／成果報告、與教學部留言等功能將陸續開放；目前請繼續使用原系統或洽教學部。</div>
+  <div id="todo"></div>
   <div class="card" style="margin-bottom:20px">
     <form id="nf" class="row" style="align-items:flex-end">
       <div style="flex:1;min-width:220px"><label for="nm" style="margin-top:0">通知信箱</label><input id="nm" type="email" placeholder="接收教學部通知的 email"></div>
@@ -53,6 +53,140 @@ async function financeBlock(code) {
     <div class="dl"><div>核定<b>${money(f?.approved)} 元</b></div><div>編列<b>${money(plan)} 元</b></div><div>已核銷<b>${money(used)} 元</b></div><div>剩餘<b>${money(cap - used)} 元</b></div></div>
     <div class="hint">使用率 ${pct}%</div><div class="bar" aria-hidden="true"><i style="width:${pct}%"></i></div>`;
 }
+/* ---------- 首頁待辦 ---------- */
+async function loadTodo() {
+  const { data } = await sb.rpc('pi_todo');
+  const items = [];
+  (data || []).forEach(t => {
+    const nm = `<b>${esc(t.code)}</b> ${esc(t.name)}`;
+    const dueItem = (label, d, isDone, sent) => {
+      if (isDone || sent || !d) return;
+      const n = daysLeft(d); if (n == null) return;
+      if (n < 0) items.push(`<li><span class="pill bad">逾期 ${-n} 天</span>${nm}：${label}尚未繳交（期限 ${esc(d)}）</li>`);
+      else if (n <= 30) items.push(`<li><span class="pill warn">剩 ${n} 天</span>${nm}：${label}請於 ${esc(d)} 前繳交</li>`);
+    };
+    if (!t.final_done) { dueItem('期中報告', t.interim_due, t.mid_done, t.interim_sent); dueItem('成果報告', t.final_due, false, t.final_sent); }
+    if (t.returned) items.push(`<li><span class="pill bad">退回</span>${nm}：有 ${t.returned} 個檔案被退回，請修正後重新上傳</li>`);
+    if (t.ext_status === 'pending') items.push(`<li><span class="pill warn">審查中</span>${nm}：展延申請審查中</li>`);
+    if (t.unread) items.push(`<li><span class="badge">${t.unread}</span>${nm}：有新的教學部留言或通知</li>`);
+  });
+  $('#todo').innerHTML = items.length ? `<div class="card" style="margin-bottom:20px"><h2 style="margin:0 0 10px;font-size:18px">待辦事項</h2><ul class="todo">${items.join('')}</ul></div>` : '';
+}
+
+/* ---------- 單一計畫：報告、展延、留言 ---------- */
+function uploadStatus(u) {
+  if (u.returned_at) return `<span class="pill bad">已退回</span><span class="fm">${esc(u.return_note || '')}</span>`;
+  if (u.received_at) return `<span class="pill ok">教學部已收件</span><span class="fm">${when(u.received_at)}</span>`;
+  return '<span class="pill warn">待教學部收件</span>';
+}
+async function reportBlock(p, closed) {
+  const { data: ups } = await sb.from('uploads').select('id,kind,file_name,size_bytes,storage_path,uploaded_at,received_at,returned_at,return_note').eq('project_code', p.code).neq('kind', 'chat').order('uploaded_at');
+  const list = (ups || []).map(u => `<li><span class="pill mute">${KIND_NAME[u.kind]}</span><button class="linkbtn fn" data-dl="${esc(u.storage_path)}" data-name="${esc(u.file_name)}">${esc(u.file_name)}</button>
+    <span class="fm">${fileSize(u.size_bytes)}・${when(u.uploaded_at)}</span><span class="fa">${uploadStatus(u)}</span></li>`).join('');
+  const midOk = done(p.mid_done) || (ups || []).some(u => u.kind === 'interim' && u.received_at);
+  return `<h4 class="sec-h">報告繳交</h4>
+    ${list ? `<ul class="files">${list}</ul>` : '<p class="muted" style="margin:0">尚未上傳任何報告。</p>'}
+    ${closed ? '' : `<div class="row" style="margin-top:10px">
+      ${midOk ? '' : `<button class="btn small" data-up="interim">上傳期中報告</button>`}
+      <button class="btn small" data-up="final">上傳成果報告</button>
+      <span class="hint">PDF、Word、PowerPoint、Excel 或 ZIP，單檔 30 MB 以內</span></div>`}`;
+}
+function extBlock(p, closed) {
+  const r = p.ext_request;
+  let st = '';
+  if (r && r.status === 'pending') st = `<div class="banner info" style="margin:0">審查中：申請展延至 <b>${esc(r.end)}</b>（${when(r.at)} 送出）<br>原因：${esc(r.reason)}</div>`;
+  else if (r && r.status === 'approved') st = `<p style="margin:0"><span class="pill ok">已核准</span> 展延至 <b>${esc(r.end)}</b>${r.note ? `・${esc(r.note)}` : ''}</p>`;
+  else if (r && r.status === 'rejected') st = `<p style="margin:0"><span class="pill bad">未核准</span> 申請延至 ${esc(r.end)}・${esc(r.note || '')}</p>`;
+  const can = !closed && !(r && r.status === 'pending');
+  if (!st && !can) return '';
+  return `<h4 class="sec-h">展延申請</h4>${st}${can ? `<div class="row" style="margin-top:10px"><button class="btn small ghost" data-ext="1">申請展延</button></div>` : ''}`;
+}
+async function projectCard(p, unread) {
+  const closed = done(p.final_done);
+  return `<article class="card pj" data-code="${esc(p.code)}">
+    <span class="muted">${esc(p.code)}・${esc(p.year || '')} 年度${p.pi_emp !== ME.emp ? '・<span class="pill">共同主持</span>' : ''}${closed ? '・<span class="pill ok">已結案</span>' : ''}</span>
+    <h3>${esc(p.name)}</h3>
+    <div class="dl">
+      <div>執行期間<b>${esc(p.start_roc || '')} ～ ${esc(p.end_roc || '')}</b></div>
+      ${due('期中報告', p.interim_due, done(p.mid_done))}
+      ${due('成果報告', p.final_due, closed)}
+      ${p.ext ? `<div>展延<b>${esc(p.ext)}</b></div>` : ''}
+    </div>
+    ${await reportBlock(p, closed)}
+    ${extBlock(p, closed)}
+    <details class="chat" style="margin-top:18px"><summary class="sec-h" style="cursor:pointer;margin:0">與教學部留言 ${unread ? `<span class="badge" aria-label="${unread} 則未讀">${unread}</span>` : ''}</summary><div class="thread" style="margin-top:10px"></div></details>
+    ${await financeBlock(p.code)}
+    <input type="file" hidden accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.zip">
+  </article>`;
+}
+let PROJS = [];
+async function loadProjects() {
+  const [{ data, error }, { data: un }] = await Promise.all([
+    sb.from('projects').select('code,name,year,unit,pi_emp,co_pi_emps,start_roc,end_roc,interim_due,final_due,mid_done,final_done,ext,ext_request').order('code', { ascending: false }),
+    sb.rpc('my_unread')]);
+  if (error) { $('#list').innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
+  if (!data.length) { $('#list').innerHTML = '<div class="card empty">目前沒有您主持或共同主持的計畫。</div>'; return; }
+  PROJS = data;
+  const um = Object.fromEntries((un || []).map(x => [x.project_code, x.unread]));
+  $('#list').innerHTML = (await Promise.all(data.map(p => projectCard(p, um[p.code] || 0)))).join('');
+}
+async function refreshOne(code) {
+  const { data } = await sb.from('projects').select('code,name,year,unit,pi_emp,co_pi_emps,start_roc,end_roc,interim_due,final_due,mid_done,final_done,ext,ext_request').eq('code', code).single();
+  const i = PROJS.findIndex(x => x.code === code); PROJS[i] = data;
+  const el = $(`article[data-code="${CSS.escape(code)}"]`);
+  const wasOpen = el.querySelector('details.chat').open;
+  el.outerHTML = await projectCard(data, 0);
+  if (wasOpen) { const n = $(`article[data-code="${CSS.escape(code)}"] details.chat`); n.open = true; }
+  loadTodo();
+}
+function extDialog(p) {
+  const d = openDialog(`<h3>申請展延</h3><p class="hint" style="margin:0">${esc(p.code)} ${esc(p.name)}<br>目前結案日：${esc(p.end_roc || '未設定')}</p>
+    <form id="xf" novalidate>
+      <label for="xe">展延後的結案日（民國年/月/日）</label><input id="xe" placeholder="例：116/7/31" inputmode="numeric">
+      <label for="xr">展延原因</label><textarea id="xr" rows="4" maxlength="2000"></textarea>
+      <label for="xa">展延申請表（選填）</label><input id="xa" type="file" accept=".pdf,.doc,.docx,.zip">
+      <div class="err" id="xer" role="alert"></div>
+      <div class="acts"><button type="button" class="btn ghost" id="xc">取消</button><button class="btn" id="xs">送出申請</button></div></form>`);
+  $('#xc', d).onclick = d.close;
+  $('#xf', d).onsubmit = async e => {
+    e.preventDefault();
+    const end = $('#xe', d).value.trim(), reason = $('#xr', d).value.trim(), f = $('#xa', d).files[0];
+    if (!rocDate(end)) { $('#xer', d).textContent = '請用民國年/月/日填寫，例如 116/7/31'; return; }
+    if (p.end_roc && rocDate(end) <= rocDate(p.end_roc)) { $('#xer', d).textContent = `展延後的結案日必須晚於目前的結案日 ${p.end_roc}`; return; }
+    if (!reason) { $('#xer', d).textContent = '請填寫展延原因'; return; }
+    $('#xs', d).disabled = true; $('#xs', d).textContent = '送出中…';
+    try {
+      const up = f ? await uploadFile(p.code, 'ext', f) : null;
+      const { error } = await sb.rpc('request_extension', { p_code: p.code, p_end: end, p_reason: reason, p_upload: up });
+      if (error) throw new Error(errText(error));
+      d.close(); toast('已送出展延申請，教學部審查後會通知您'); refreshOne(p.code);
+    } catch (x) { $('#xer', d).textContent = x.message; $('#xs', d).disabled = false; $('#xs', d).textContent = '送出申請'; }
+  };
+}
+$('#list').addEventListener('click', async e => {
+  const card = e.target.closest('article[data-code]'); if (!card) return;
+  const p = PROJS.find(x => x.code === card.dataset.code);
+  const dl = e.target.closest('[data-dl]'); if (dl) return downloadFile(dl.dataset.dl, dl.dataset.name);
+  if (e.target.closest('[data-ext]')) return extDialog(p);
+  const up = e.target.closest('[data-up]');
+  if (up) {
+    const fi = card.querySelector('input[type=file]');
+    fi.onchange = async () => {
+      const f = fi.files[0]; if (!f) return;
+      if (!confirm(`要上傳「${f.name}」作為${KIND_NAME[up.dataset.up]}嗎？`)) { fi.value = ''; return; }
+      up.disabled = true; up.textContent = '上傳中…';
+      try { await uploadFile(p.code, up.dataset.up, f); toast('已上傳，等待教學部確認收件'); refreshOne(p.code); }
+      catch (x) { toast(x.message, 5000); up.disabled = false; up.textContent = '上傳' + KIND_NAME[up.dataset.up]; }
+    };
+    fi.click();
+  }
+});
+$('#list').addEventListener('toggle', e => {
+  const det = e.target; if (!det.matches || !det.matches('details.chat') || !det.open) return;
+  const code = det.closest('article').dataset.code;
+  messageThread(det.querySelector('.thread'), code, { onRead: () => { const b = det.querySelector('summary .badge'); b && b.remove(); loadTodo(); } });
+}, true);
+
 (async () => {
   ME = await whoAmI();
   if (!ME || ME.kind !== 'pi') { location.href = 'login.html'; return; }
@@ -80,20 +214,6 @@ async function financeBlock(code) {
       d.close(); toast('密碼已更新');
     };
   };
-  const { data, error } = await sb.from('projects').select('code,name,year,unit,pi_emp,co_pi_emps,start_roc,end_roc,interim_due,final_due,mid_done,final_done,ext').order('code', { ascending: false });
-  if (error) { $('#list').innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
-  if (!data.length) { $('#list').innerHTML = '<div class="card empty">目前沒有您主持或共同主持的計畫。</div>'; return; }
-  const blocks = await Promise.all(data.map(async p => `<article class="card pj">
-    <span class="muted">${esc(p.code)}・${esc(p.year || '')} 年度${p.pi_emp !== ME.emp ? '・<span class="pill">共同主持</span>' : ''}</span>
-    <h3>${esc(p.name)}</h3>
-    <div class="dl">
-      <div>執行期間<b>${esc(p.start_roc || '')} ～ ${esc(p.end_roc || '')}</b></div>
-      ${due('期中報告', p.interim_due, done(p.mid_done))}
-      ${due('成果報告', p.final_due, done(p.final_done))}
-      ${p.ext ? `<div>展延<b>${esc(p.ext)}</b></div>` : ''}
-    </div>
-    ${await financeBlock(p.code)}
-  </article>`));
-  $('#list').innerHTML = blocks.join('');
+  await Promise.all([loadTodo(), loadProjects()]);
 })();
 </script></body></html>

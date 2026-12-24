@@ -75,14 +75,81 @@ async function loadDash() {
       ${st(s.overdue_interim, '期中報告逾期', 'alert')}
       ${st(s.overdue_final, '成果報告逾期', 'alert')}
       ${st(s.uploads_to_confirm, '上傳待確認收件', 'warn')}
+      ${st(s.unread_messages, '主持人未讀留言', 'warn')}
     </div>
+    ${(s.todo || []).length ? `<h3 style="margin:22px 0 10px;font-size:16px">待辦明細（點一下開啟計畫）</h3>
+      <ul class="todo" id="todo">${s.todo.map(t => `<li tabindex="0" role="button" data-code="${esc(t.code)}" style="cursor:pointer">
+        <span class="pill ${t.what === '確認收件' ? 'warn' : t.what === '審查展延' ? 'bad' : ''}">${esc(t.what)}</span><b>${esc(t.code)}</b><span>${esc(t.detail)}</span>
+        <span class="muted" style="margin-left:auto;font-size:12.5px">${when(t.at)}</span></li>`).join('')}</ul>` : '<p class="muted" style="margin:14px 0 0">目前沒有待處理的上傳、展延或留言。</p>'}
     <h2 style="margin:26px 0 12px;font-size:20px">交接狀態</h2>
     <div class="grid g4">
       <div class="stat"><b>${mine ?? 0}</b><span>我負責的計畫</span></div>
       <div class="stat ${s.sysadmin_warning ? 'warn' : 'ok'}"><b>${s.active_sysadmins}</b><span>啟用中的系統管理者（建議至少 2 位）</span></div>
       <div class="stat ${s.projects_without_officer ? 'alert' : 'ok'}"><b>${s.projects_without_officer}</b><span>沒有承辦人的計畫</span></div>
     </div>
+    <h2 style="margin:26px 0 12px;font-size:20px">交接與備份</h2>
+    <div class="row">
+      <button class="btn" id="hx">匯出交接清單（Excel）</button>
+      ${isAdmin() ? '<button class="btn ghost" id="bk">備份全部資料</button>' : ''}
+    </div>
+    <p class="hint">交接清單：每件計畫的承辦人、期限、繳交狀態與待辦，給新承辦人或主管看。${isAdmin() ? '<br>備份：所有資料表（含操作紀錄）存成 Excel 與 JSON 兩份；不含身分證後四碼。上傳的檔案本體存放在雲端檔案空間，不在備份檔內。建議每學期備份一次，存到教學部共用資料夾。' : ''}</p>
     <p class="hint" style="margin-top:18px">新承辦人接手時：請系統管理者在「人員」新增帳號並轉移計畫；所有計畫、附件、留言與操作紀錄都會保留。</p>`;
+  const td = $('#todo');
+  if (td) { const go = async e => { const li = e.target.closest('li[data-code]'); if (!li) return; await ensureProj(); projDetail(li.dataset.code); };
+    td.onclick = go; td.onkeydown = e => { if (e.key === 'Enter') go(e); }; }
+  $('#hx').onclick = exportHandover;
+  if ($('#bk')) $('#bk').onclick = exportBackup;
+}
+async function ensureProj() {
+  if (PROJ.length) return;
+  const { data } = await sb.from('projects')
+    .select('code,name,year,unit,pi_name,pi_emp,start_roc,end_roc,interim_due,ext_due,final_due,mid_done,final_done,ext,ext_request,case_officer,budget,note,updated_at,detail')
+    .order('code', { ascending: false });
+  PROJ = data || [];
+}
+const yn = v => v ? '是' : '否';
+async function exportHandover() {
+  const b = $('#hx'); b.disabled = true; b.textContent = '匯出中…';
+  try {
+    await loadXLSX();
+    const { data: h, error } = await sb.rpc('handover_export'); if (error) throw new Error(errText(error));
+    const S = h.summary, wb = XLSX.utils.book_new();
+    const add = (name, rows) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.length ? rows : [{ '（無資料）': '' }]), name);
+    add('摘要', [
+      { 項目: '匯出時間', 內容: new Date(h.exported_at).toLocaleString('zh-TW') }, { 項目: '匯出人', 內容: ME.name },
+      { 項目: '待審申請案', 內容: S.pending_applications }, { 項目: '待審展延', 內容: S.pending_extensions },
+      { 項目: '期中報告逾期', 內容: S.overdue_interim }, { 項目: '成果報告逾期', 內容: S.overdue_final },
+      { 項目: '上傳待確認收件', 內容: S.uploads_to_confirm }, { 項目: '沒有承辦人的計畫', 內容: S.projects_without_officer },
+      { 項目: '啟用中的系統管理者', 內容: S.active_sysadmins },
+      { 項目: '主持人名冊', 內容: `${h.roster.total} 位；已設定後四碼 ${h.roster.has_last4}；已開通 ${h.roster.activated}` },
+      { 項目: '系統網址', 內容: location.origin + location.pathname.replace(/staff\.html$/, '') },
+      { 項目: '資料庫', 內容: 'Supabase 專案 teaching-plan-system（組織 cmuh-teaching-plan）' },
+      { 項目: '網頁程式', 內容: 'GitHub 組織 cmuh-teaching-plan／儲存庫 teaching-plan-web' }]);
+    add('待辦', (h.todo || []).map(t => ({ 計畫編號: t.code, 事項: t.what, 說明: t.detail, 時間: when(t.at) })));
+    add('計畫與承辦人', h.projects.map(p => ({ 編號: p.code, 年度: p.year, 計畫名稱: p.name, 主持人: p.pi, 員工代號: p.pi_emp, 單位: p.unit,
+      執行起日: p.start, 執行迄日: p.end, 展延: p.ext || '', 期中期限: p.interim_due || '', 成果期限: p.final_due || '',
+      期中已繳: yn(p.mid_done), 已結案: yn(p.final_done), 展延申請: { pending: '審查中', approved: '已核准', rejected: '未核准' }[p.ext_request] || '',
+      待收件檔案: p.uploads_pending, 承辦人: p.officer || '（未指定）', 承辦人狀態: p.officer ? (p.officer_active ? '啟用' : '已停用') : '' })));
+    add('教學部人員', h.staff.map(x => ({ 員工代號: x.emp, 姓名: x.name, 角色: ROLE_NAME[x.role], 狀態: x.active ? '啟用' : '已停用', 負責計畫數: x.projects })));
+    XLSX.writeFile(wb, `教改計畫系統_交接清單_${stamp()}.xlsx`);
+    toast('已匯出交接清單');
+  } catch (x) { toast(x.message, 5000); }
+  b.disabled = false; b.textContent = '匯出交接清單（Excel）';
+}
+async function exportBackup() {
+  if (!confirm('要匯出全部資料備份嗎？\n\n備份檔含計畫、主持人名冊（不含後四碼）、留言與操作紀錄，請存放在教學部共用資料夾，不要寄送或上傳到其他地方。')) return;
+  const b = $('#bk'); b.disabled = true; b.textContent = '備份中…';
+  try {
+    await loadXLSX();
+    const { data: bk, error } = await sb.rpc('export_backup'); if (error) throw new Error(errText(error));
+    saveBlob(new Blob([JSON.stringify(bk, null, 1)], { type: 'application/json' }), `教改計畫系統_完整備份_${stamp()}.json`);
+    const wb = XLSX.utils.book_new();
+    const flat = r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v != null && typeof v === 'object' ? JSON.stringify(v) : v]));
+    Object.entries(bk).forEach(([k, v]) => { if (Array.isArray(v)) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(v.length ? v.map(flat) : [{ '（無資料）': '' }]), k.slice(0, 31)); });
+    XLSX.writeFile(wb, `教改計畫系統_完整備份_${stamp()}.xlsx`);
+    toast('已下載備份（JSON 與 Excel 各一份）', 5000);
+  } catch (x) { toast(x.message, 5000); }
+  b.disabled = false; b.textContent = '備份全部資料';
 }
 
 /* ---------- 計畫 ---------- */
@@ -146,6 +213,7 @@ function projDetail(code) {
       <dt>審查分數</dt><dd>${scoreText(p)}</dd>
       <dt>最後更新</dt><dd>${new Date(p.updated_at).toLocaleString('zh-TW')}</dd>
     </dl>
+    <div id="flow"><div class="loading">載入報告與留言…</div></div>
     <form id="ef" novalidate>
       <h4 style="margin:20px 0 0">日期與期限</h4>
       <div class="g-dates">
@@ -162,6 +230,7 @@ function projDetail(code) {
       <div class="acts"><button type="button" class="btn ghost" id="cl">關閉</button>${ro ? '' : '<button class="btn" id="sv">儲存</button>'}</div>
     </form>`, { wide: true });
   $('#cl', d).onclick = d.close;
+  loadFlow(d, p);
   if (ro) return;
   $('#ef', d).onsubmit = async (e) => {
     e.preventDefault();
@@ -275,6 +344,71 @@ function moveProjects() {
   };
 }
 
+
+
+/* ---------- 計畫流程：報告收件、展延審查、結案、留言 ---------- */
+async function reloadProject(code) {
+  const { data } = await sb.from('projects')
+    .select('code,name,year,unit,pi_name,pi_emp,start_roc,end_roc,interim_due,ext_due,final_due,mid_done,final_done,ext,ext_request,case_officer,budget,note,updated_at,detail')
+    .eq('code', code).single();
+  const i = PROJ.findIndex(x => x.code === code); if (i >= 0) PROJ[i] = data; else PROJ.push(data);
+  return data;
+}
+async function loadFlow(d, p) {
+  const box = $('#flow', d), ro = !canManage(), closed = done(p.final_done);
+  const { data: ups } = await sb.from('uploads').select('id,kind,file_name,size_bytes,storage_path,uploaded_at,received_at,returned_at,return_note,deleted_at').eq('project_code', p.code).neq('kind', 'chat').is('deleted_at', null).order('uploaded_at');
+  const r = p.ext_request;
+  const st = u => u.returned_at ? `<span class="pill bad">已退回</span><span class="fm">${esc(u.return_note || '')}</span>` : u.received_at ? `<span class="pill ok">已收件</span><span class="fm">${when(u.received_at)}</span>` : '<span class="pill warn">待確認收件</span>';
+  box.innerHTML = `
+    <h4 class="sec-h">報告與檔案</h4>
+    ${(ups || []).length ? `<ul class="files">${ups.map(u => `<li><span class="pill mute">${KIND_NAME[u.kind]}</span>
+      <button class="linkbtn fn" data-dl="${esc(u.storage_path)}" data-name="${esc(u.file_name)}">${esc(u.file_name)}</button>
+      <span class="fm">${fileSize(u.size_bytes)}・${when(u.uploaded_at)}</span>
+      <span class="fa">${st(u)}${!ro && !u.received_at && !u.returned_at ? `<button class="btn small" data-rv="ok" data-id="${u.id}">確認收件</button><button class="btn small ghost" data-rv="no" data-id="${u.id}">退回</button>` : ''}</span></li>`).join('')}</ul>`
+      : '<p class="muted" style="margin:0">主持人尚未在新系統上傳檔案。（舊系統的報告紀錄保留在計畫資料中）</p>'}
+    ${r && r.status === 'pending' ? `<h4 class="sec-h">展延申請 <span class="pill bad">待審</span></h4>
+      <div class="banner info" style="margin:0">申請展延至 <b>${esc(r.end)}</b>（原結案日 ${esc(r.orig_end || p.end_roc || '未設定')}）<br>原因：${esc(r.reason)}<br><span class="muted">${esc(r.by_name || '')}・${when(r.at)}</span></div>
+      ${ro ? '' : `<div class="row" style="margin-top:10px"><button class="btn small" id="xa">核准展延</button><button class="btn small ghost" id="xr">退回</button></div>`}`
+      : r ? `<h4 class="sec-h">展延申請</h4><p style="margin:0">${r.status === 'approved' ? '<span class="pill ok">已核准</span>' : '<span class="pill bad">未核准</span>'} 申請延至 ${esc(r.end)}${r.note ? `・${esc(r.note)}` : ''}</p>` : ''}
+    ${!ro && !closed ? `<h4 class="sec-h">結案</h4><div class="row"><button class="btn small ghost" id="cz">確認結案</button><span class="hint">成果報告收件、經費核銷完成後再結案；結案後主持人會收到通知，公開頁顯示「已結案」。</span></div>` : closed ? '<h4 class="sec-h">結案</h4><p style="margin:0"><span class="pill ok">已結案</span></p>' : ''}
+    <h4 class="sec-h">留言</h4><div id="th"></div>`;
+  messageThread($('#th', d), p.code, { canPost: ME.role !== 'supervisor' });
+  box.onclick = async e => {
+    const dl = e.target.closest('[data-dl]'); if (dl) return downloadFile(dl.dataset.dl, dl.dataset.name);
+    const rv = e.target.closest('[data-rv]');
+    if (rv) {
+      const ok = rv.dataset.rv === 'ok';
+      const note = ok ? '' : prompt('請說明退回原因（會通知主持人）：');
+      if (!ok && !note) return;
+      rv.disabled = true;
+      const { error } = await sb.rpc('review_upload', { p_id: rv.dataset.id, p_ok: ok, p_note: note || null });
+      if (error) { rv.disabled = false; return toast(errText(error)); }
+      toast(ok ? '已確認收件，並通知主持人' : '已退回，並通知主持人');
+      return loadFlow(d, await reloadProject(p.code));
+    }
+    if (e.target.id === 'xa') {
+      const fd = prompt(`核准展延至 ${r.end}。\n要同時調整成果報告期限嗎？請輸入新的期限（例：116/8/31），不調整請留空：`, p.final_due || '');
+      if (fd === null) return;
+      const { error } = await sb.rpc('decide_extension', { p_code: p.code, p_approve: true, p_note: null, p_final_due: fd.trim() || null });
+      if (error) return toast(errText(error));
+      toast('已核准展延，執行期限已更新'); PROJ = []; await ensureProj(); return d.close(), projDetail(p.code);
+    }
+    if (e.target.id === 'xr') {
+      const note = prompt('請說明不核准的原因（會通知主持人）：'); if (!note) return;
+      const { error } = await sb.rpc('decide_extension', { p_code: p.code, p_approve: false, p_note: note });
+      if (error) return toast(errText(error));
+      toast('已退回展延申請'); return loadFlow(d, await reloadProject(p.code));
+    }
+    if (e.target.id === 'cz') {
+      if (!(ups || []).some(u => u.kind === 'final' && u.received_at) && !p.detail?.reports?.final &&
+          !confirm('系統中沒有已收件的成果報告，仍要結案嗎？')) return;
+      if (!confirm(`確定將「${p.name}」結案嗎？`)) return;
+      const { error } = await sb.rpc('close_project', { p_code: p.code });
+      if (error) return toast(errText(error));
+      toast('已結案'); return loadFlow(d, await reloadProject(p.code));
+    }
+  };
+}
 
 /* ---------- 主持人名冊（後四碼匯入） ---------- */
 let ROSTER = [], RF = { q: '', f: '' };

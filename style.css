@@ -65,3 +65,23 @@ tr.click{cursor:pointer}tr.click:hover td{background:#fff7ef}
 .empty{padding:40px;text-align:center;color:var(--onv)}
 .loading{padding:40px;text-align:center;color:var(--onv)}
 @media (max-width:640px){.main{padding:16px}.top .in{padding:10px 16px}th,td{padding:8px}}
+
+/* 留言串 */
+.msgs{max-height:320px;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:4px 2px 8px}
+.msg{background:#f6f1ec;border-radius:14px;padding:10px 14px;max-width:88%}
+.msg.mine{background:var(--p95);align-self:flex-end}
+.msg.sys{background:#eaf3ef;border:1px solid #cfe5da;max-width:100%}
+.msg .mh{display:flex;gap:6px;align-items:baseline;font-size:12.5px;color:var(--onv);flex-wrap:wrap}
+.msg .mh b{color:var(--on)}.msg .mh time{margin-left:auto}
+.msg .mb{white-space:pre-wrap;font-size:14px;margin-top:2px;word-break:break-word}
+.mf{display:flex;gap:10px;align-items:flex-end;margin-top:10px}.mf textarea{flex:1}
+/* 檔案列表 */
+.files{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.files li{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-size:14px}
+.files .fn{font-weight:700;word-break:break-all}.files .fm{font-size:12.5px;color:var(--onv)}
+.files .fa{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.linkbtn{background:none;border:0;color:var(--p40);text-decoration:underline;padding:0;font:inherit;cursor:pointer}
+.sec-h{margin:22px 0 6px;font-size:16px;display:flex;align-items:center;gap:8px}
+.badge{display:inline-flex;min-width:20px;height:20px;padding:0 6px;border-radius:99px;background:var(--red);color:#fff;font-size:12px;font-weight:700;align-items:center;justify-content:center}
+.todo{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.todo li{display:flex;gap:10px;align-items:center;background:#fff;border-radius:12px;padding:10px 14px;box-shadow:var(--e1);font-size:14px;flex-wrap:wrap}
