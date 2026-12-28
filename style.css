@@ -131,3 +131,5 @@ td.nw,th.nw{white-space:nowrap}
 
 .rvt td{vertical-align:top}.rvc{display:flex;flex-direction:column;gap:1px;width:100%;min-width:76px;border:0;border-radius:8px;padding:5px 8px;font:inherit;text-align:left;cursor:pointer}.rvc small{font-size:11px}.rvc b{font-size:13px}.rvc.in{background:#F1ECFA;color:#5B3E8F}.rvc.out{background:#E6F0FA;color:#1F4E79}.rvc.add{background:#fff;border:1px dashed #C25E00;color:#8A4100;font-weight:700;font-size:13px}
 .rvt td:first-child{min-width:230px}
+.rvc.warn{background:#FFF1E0;color:#8A4100;border:1px solid #F0B57A}
+.btn.ghost.danger{color:#B42318;border-color:#F2C4BE;background:#fff}

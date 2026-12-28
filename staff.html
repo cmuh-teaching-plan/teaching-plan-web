@@ -1081,29 +1081,34 @@ async function loadRev() {
   RV = { list: p.data || [], revs: r.data || [], cfg: c.data || {} };
   const cfg = RV.cfg, today = new Date().toISOString().slice(0, 10);
   const rows = RV.list.map(a => {
-    const act = a.assign.filter(x => !x.avoid), inn = act.filter(x => x.kind === 'in'), out = act.filter(x => x.kind === 'out');
-    return { a, inn, out, verdict: rvVerdict(out) };
+    const inn = a.assign.filter(x => x.kind === 'in'), out = a.assign.filter(x => x.kind === 'out');
+    return { a, inn, out, verdict: rvVerdict(out.filter(x => !x.avoid)) };
   });
   const cnt = k => rows.filter(x => x.verdict[0] === k).length;
-  const cell = (x, kind) => x ? `<button class="rvc ${kind}" data-as="${x.id}" title="點選查看或移除"><small>${esc(x.name)}</small><b>${x.submitted_at ? x.total + ' 分' : x.opened_at ? '評分中' : '未開啟'}</b></button>`
-    : `<button class="rvc add" data-add="${kind}">＋ 分派</button>`;
+  const need = x => !x.submitted_at && (x.avoid || rvStopped(x));
+  const todo = RV.list.reduce((n, a) => n + a.assign.filter(need).length, 0);
+  const cell = (x, kind) => !x ? `<button class="rvc add" data-add="${kind}">＋ 分派</button>`
+    : need(x) ? `<button class="rvc warn" data-as="${x.id}"><small>${esc(x.name)}・${x.avoid ? '迴避' : '已停用'}</small><b>請換人</b></button>`
+    : `<button class="rvc ${kind}" data-as="${x.id}" title="${x.submitted_at ? '查看評分' : '查看、換人或移除'}"><small>${esc(x.name)}</small><b>${x.submitted_at ? x.total + ' 分' : x.opened_at ? '評分中' : '未開啟'}</b></button>`;
+  const hist = a => (a.removed || []).map(r => `${esc(r.name)}${r.to ? ' → ' + esc(r.to) : ' 已移除'}${r.reason ? '（' + esc(r.reason) + '）' : ''}`).join('；');
   const avg = xs => { const s = xs.filter(x => x.submitted_at && x.total != null).map(x => +x.total); return s.length ? (s.reduce((a, b) => a + b, 0) / s.length).toFixed(1) : '—'; };
   const share = !!cfg.share_inner;
   v.innerHTML = `
     <div class="row" style="justify-content:space-between;margin-bottom:10px"><div>
       <span class="pill">① 行政審查通過 ${rows.length} 件</span> <span class="pill">② 院內審查 ${cfg.in_from ? md(cfg.in_from) + '–' + md(cfg.in_to) : '未設定期間'}</span> <span class="pill">③ 院外審查 ${cfg.out_from ? md(cfg.out_from) + '–' + md(cfg.out_to) : '未設定期間'}</span></div>
       ${canManage() ? '<button class="btn small ghost" id="rvCfg">設定審查期間</button>' : ''}</div>
+    ${todo ? `<div class="banner warn" style="margin:0 0 12px"><b>有 ${todo} 位委員需要換人</b>（迴避或已停用）。點橘色格子就能直接換人。</div>` : ''}
     <div class="stiles">${[['審查中', ''], ['建議通過', ''], ['建議不通過', ''], ['需您決定', 'orange']].map(([k, c]) => `<div class="stile ${c}"><b>${cnt(k)}</b><span>${k}</span></div>`).join('')}</div>
     <div class="banner info" style="margin:12px 0"><b>通過條件（附件二）只看院外</b>：院外委員平均 75 分以上，且過半數委員給 75 分以上。任一位低於 70 分，可增聘委員或由主管議決。<b>院內分數僅供教學部參考</b>。</div>
     <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">
     <div style="flex:999 1 760px;min-width:0"><div class="tw"><table class="rvt"><thead>
       <tr><th rowspan="2">申請案</th><th colspan="3" style="background:#F1ECFA;color:#5B3E8F;text-align:center">院內審查（僅供參考）</th><th colspan="4" style="background:#E6F0FA;color:#1F4E79;text-align:center">院外審查（決定通過與否）</th><th rowspan="2">結果</th></tr>
       <tr><th>委員 1</th><th>委員 2</th><th>平均</th><th>委員 1</th><th>委員 2</th><th>委員 3</th><th>平均</th></tr></thead><tbody>
-      ${rows.map(({ a, inn, out, verdict }) => `<tr data-app="${a.id}"><td><span class="muted">#${a.id}・${esc(a.unit || '')}・${esc(a.name)}</span><br><b>${esc(a.title)}</b></td>
+      ${rows.map(({ a, inn, out, verdict }) => `<tr data-app="${a.id}"><td><span class="muted">#${a.id}・${esc(a.unit || '')}・${esc(a.name)}</span><br><b>${esc(a.title)}</b>${hist(a) ? `<div class="muted" style="font-size:12px;margin-top:4px">換過：${hist(a)}</div>` : ''}</td>
         ${[0, 1].map(i => `<td>${cell(inn[i], 'in')}</td>`).join('')}<td><b style="color:#5B3E8F">${avg(inn)}</b></td>
         ${[0, 1, 2].map(i => `<td>${cell(out[i], 'out')}</td>`).join('')}${out.length > 3 ? '' : ''}<td><b>${avg(out)}</b>${out.length > 3 ? `<br><span class="muted">含增聘 ${out.length - 3} 位</span>` : ''}</td>
         <td><span class="pill ${verdict[1]}">${verdict[0]}</span><br><span class="muted">${verdict[2]}</span>${verdict[0] === '需您決定' && canManage() ? `<br><button class="linkbtn" data-extra="${a.id}">增聘院外委員</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">還沒有通過行政審查的申請案</td></tr>'}
-      </tbody></table></div><p class="hint">點分數格可看評分明細與審查意見；尚未送出的委員可以移除。結果欄是依附件二自動判斷的「建議」，正式核定請到「申請案」按核定。</p></div>
+      </tbody></table></div><p class="hint">點委員格子可看評分；還沒送出的委員可以「換人」或「移除」，已送出的分數不能更動。結果欄是依附件二自動判斷的「建議」，正式核定請到「申請案」按核定。</p></div>
     <aside style="flex:1 1 300px;display:flex;flex-direction:column;gap:12px">
       <div class="card" style="padding:14px 16px"><b>院內審查結果給院外委員看</b><p class="hint" style="margin:4px 0 8px">預設關閉，只有教學部看得到。開啟後院外委員評分時會看到院內審查意見。</p>
         <label class="chk"><input type="checkbox" id="shIn" ${share ? 'checked' : ''} ${canManage() ? '' : 'disabled'}><span>給院外委員看院內意見</span></label>
@@ -1136,16 +1141,45 @@ async function loadRev() {
   v.querySelectorAll('[data-extra]').forEach(b => b.onclick = () => assignDlg(+b.dataset.extra, 'out', true));
   v.querySelectorAll('[data-as]').forEach(b => b.onclick = () => {
     const a = RV.list.find(x => x.id === +b.closest('[data-app]').dataset.app), x = a.assign.find(y => y.id === +b.dataset.as);
+    if (need(x)) return replaceDlg(a, x);
     const items = [['topic', '主題與目標', 10], ['content', '內容', 40], ['importance', '重要性', 20], ['innovation', '改進與創新', 20], ['budget', '經費', 10]];
     const d = openDialog(`<p class="muted" style="margin:0">#${a.id} ${esc(a.title)}</p><h3>${esc(x.name)}（${x.kind === 'in' ? '院內' : '院外'}）</h3>
       ${x.submitted_at ? `<p>已送出 ${when(x.submitted_at)}・總分 <b>${x.total}</b></p>` : `<p class="muted">${x.opened_at ? '評分中（尚未送出）' : '尚未開啟'}</p>`}
       <table><tbody>${items.map(([k, n, w]) => `<tr><td>${n}（配分 ${w}）</td><td>${x.scores[k] ? `${x.scores[k]} 分 → ${(x.scores[k] * w / 10).toFixed(1)}` : '—'}</td></tr>`).join('')}</tbody></table>
       <h4 class="sec-h">給申請人的意見</h4><p style="white-space:pre-line">${esc(x.comment_pi || '（未填）')}</p>
       <h4 class="sec-h">只給教學部的備註</h4><p style="white-space:pre-line">${esc(x.comment_staff || '（未填）')}</p>
-      <div class="acts">${!x.submitted_at ? '<button class="btn danger" id="rm">移除這位委員</button>' : ''}<button class="btn" id="cl">關閉</button></div>`);
+      ${x.submitted_at ? '<p class="hint">已送出的評分不能更動。如需更多意見，請用結果欄的「增聘」。</p>' : ''}
+      <div class="acts">${!x.submitted_at ? '<button class="btn ghost danger" id="rm" style="margin-right:auto">移除</button><button class="btn ghost" id="cl">關閉</button><button class="btn" id="sw">換人</button>' : '<button class="btn" id="cl">關閉</button>'}</div>`);
     $('#cl', d).onclick = d.close;
-    if ($('#rm', d)) $('#rm', d).onclick = async () => { if (!confirm('移除後，這位委員就看不到這件了。確定嗎？')) return; const { error } = await sb.rpc('unassign_reviewer', { p_id: x.id }); if (error) return toast(errText(error)); d.close(); toast('已移除'); loadRev(); };
+    if ($('#sw', d)) $('#sw', d).onclick = () => { d.close(); replaceDlg(a, x); };
+    if ($('#rm', d)) $('#rm', d).onclick = async () => { if (!confirm(`移除 ${x.name} 後，這件會空出一個位置，委員也看不到這件了。\n（已填的草稿會保留在紀錄裡）確定移除嗎？`)) return; const { error } = await sb.rpc('unassign_reviewer', { p_id: x.id, p_reason: null }); if (error) return toast(errText(error)); d.close(); toast('已移除，可再分派其他委員'); loadRev(); };
   });
+}
+function rvStopped(x) { const r = RV.revs.find(y => y.id === x.reviewer_id); return r && !r.active; }
+function replaceDlg(a, x) {
+  const kt = x.kind === 'in' ? '院內' : '院外', used = a.assign.map(y => y.reviewer_id);
+  const opts = RV.revs.filter(y => y.kind === x.kind && y.active && !used.includes(y.id));
+  const why = x.avoid ? '迴避' : rvStopped(x) ? '委員停用' : '';
+  const dl = RV.cfg[x.kind + '_to'], left = dl ? Math.ceil((new Date(dl + 'T23:59:59+08:00') - new Date()) / 864e5) : null;
+  const d = openDialog(`<p class="muted" style="margin:0">#${a.id} ${esc(a.title)}</p><h3>換人：${esc(x.name)}（${kt}）</h3>
+    ${why ? `<div class="banner warn" style="margin:8px 0">${why === '迴避' ? '這位委員勾選了利益迴避。' : '這位委員已停用。'}請選一位${kt}委員接手。</div>` : ''}
+    ${opts.length ? `<label for="nw">換成</label><select id="nw">${opts.map(y => `<option value="${y.id}">${esc(y.name)}${y.org ? '（' + esc(y.org) + '）' : ''}・目前 ${y.n} 件${y.has_link ? '' : '・尚無連結'}</option>`).join('')}</select>
+      ${why ? '' : `<label>原因（選填）</label><div class="radios" role="radiogroup" aria-label="原因">${['無法如期完成', '聯絡不上', '其他'].map(t => `<label><input type="radio" name="why" value="${t}">${t}</label>`).join('')}</div>`}
+      ${left != null && left < 7 ? `<p class="hint" style="color:#8A4100">距離${kt}審查截止只剩 ${Math.max(left, 0)} 天，換人前請先跟新委員確認時間。</p>` : ''}
+      <p class="hint">${esc(x.name)} 的連結會看不到這件；已填的草稿保留在紀錄裡，不列入計分。</p>`
+    : `<p>沒有可接手的${kt}委員。請先到右側「＋ 新增委員」新增一位，再回來換人。</p>`}
+    <div class="err" id="swE" role="alert"></div><div class="acts"><button class="btn ghost" id="swx">取消</button>${opts.length ? '<button class="btn" id="swok">確定換人</button>' : ''}</div>`);
+  $('#swx', d).onclick = d.close;
+  if (!opts.length) return;
+  $('#swok', d).onclick = async () => {
+    const nid = $('#nw', d).value, w = d.querySelector('input[name=why]:checked');
+    const { error } = await sb.rpc('replace_reviewer', { p_id: x.id, p_new: nid, p_reason: why || (w ? w.value : null) });
+    if (error) { $('#swE', d).textContent = errText(error); return; }
+    d.close();
+    const n = RV.revs.find(y => y.id === nid);
+    toast(n && n.has_link ? `已換成 ${n.name}，他用原本的專屬連結就會看到這件` : `已換成 ${n ? n.name : '新委員'}。他還沒有連結，請在右側按「產生專屬連結」`);
+    loadRev();
+  };
 }
 function assignDlg(appId, kind, extra) {
   const a = RV.list.find(x => x.id === appId), used = a.assign.map(x => x.reviewer_id);
@@ -1164,17 +1198,27 @@ function assignDlg(appId, kind, extra) {
 }
 function reviewerDlg(r) {
   const d = openDialog(`<h3>${r.id ? '編輯委員' : '新增委員'}</h3><form id="rf" novalidate>
-    <div class="radios" role="radiogroup" aria-label="院內或院外">${[['in', '院內委員'], ['out', '院外委員']].map(([k, t]) => `<label><input type="radio" name="rk" value="${k}" ${(r.kind || 'out') === k ? 'checked' : ''}>${t}</label>`).join('')}</div>
+    <div class="radios" role="radiogroup" aria-label="院內或院外">${[['in', '院內委員'], ['out', '院外委員']].map(([k, t]) => `<label><input type="radio" name="rk" value="${k}" ${(r.kind || 'out') === k ? 'checked' : ''} ${r.locked_kind ? 'disabled' : ''}>${t}</label>`).join('')}</div>
+    ${r.locked_kind ? '<p class="hint" style="margin-top:-4px">已有分派紀錄，不能改院內／院外。</p>' : ''}
     <label for="rn">姓名</label><input id="rn" value="${esc(r.name || '')}">
     <label for="ro">服務機構／單位</label><input id="ro" value="${esc(r.org || '')}">
     <label for="rm">信箱（寄邀請與提醒用）</label><input id="rm" type="email" value="${esc(r.mail || '')}">
     ${r.id ? `<label class="chk"><input type="checkbox" id="ra" ${r.active ? 'checked' : ''}><span>啟用（停用後連結立即失效）</span></label>` : ''}
-    <div class="err" id="rE" role="alert"></div><div class="acts"><button type="button" class="btn ghost" id="rx">取消</button><button class="btn">儲存</button></div></form>`);
+    <div class="err" id="rE" role="alert"></div><div class="acts">${r.can_delete ? '<button type="button" class="btn ghost danger" id="rdel" style="margin-right:auto">刪除委員</button>' : ''}<button type="button" class="btn ghost" id="rx">取消</button><button class="btn">儲存</button></div>
+    ${r.id && !r.can_delete ? '<p class="hint">這位委員已有分派或評分紀錄，為保留審查紀錄只能停用、不能刪除。</p>' : ''}</form>`);
   $('#rx', d).onclick = d.close;
+  if ($('#rdel', d)) $('#rdel', d).onclick = async () => {
+    if (!confirm(`確定刪除「${r.name}」嗎？刪除後無法復原。`)) return;
+    const { error } = await sb.rpc('delete_reviewer', { p_id: r.id });
+    if (error) { $('#rE', d).textContent = errText(error); return; }
+    d.close(); toast('已刪除'); loadRev();
+  };
   $('#rf', d).onsubmit = async e => {
     e.preventDefault();
     const p = { id: r.id || '', kind: d.querySelector('input[name=rk]:checked').value, name: $('#rn', d).value, org: $('#ro', d).value, mail: $('#rm', d).value };
     if (r.id) p.active = $('#ra', d).checked;
+    const open = r.id && r.active && !p.active ? RV.list.filter(a => a.assign.some(x => x.reviewer_id === r.id && !x.submitted_at)) : [];
+    if (open.length && !confirm(`${r.name} 還有 ${open.length} 件沒評完：\n${open.map(a => '・#' + a.id + ' ' + a.title).join('\n')}\n\n停用後這些格子會變成橘色「已停用・請換人」，點一下就能換人。確定停用嗎？`)) return;
     const { error } = await sb.rpc('save_reviewer', { p });
     if (error) { $('#rE', d).textContent = errText(error); return; }
     d.close(); toast('已儲存'); loadRev();
