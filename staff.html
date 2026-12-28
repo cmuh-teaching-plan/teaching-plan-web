@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>教學部後台｜全院教學研究計畫查詢系統</title><link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=1228b">
+<link rel="stylesheet" href="style.css?v=1228c">
 <style>
 .filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin:0 0 14px}
 @media (max-width:700px){.filters{grid-template-columns:1fr}}
@@ -15,7 +15,7 @@
 .pv{max-height:46vh}
 td.bad{color:var(--red);font-weight:700}
 .detail{font-size:12.5px;color:var(--onv);max-width:420px;word-break:break-all}
-</style><link rel="stylesheet" href="theme.css?v=1228b">
+</style><link rel="stylesheet" href="theme.css?v=1228c">
 </head><body>
 <header class="top"><div class="in">
   <a class="brand" href="staff.html">教學部後台・教學改進計畫</a>
@@ -52,8 +52,9 @@ td.bad{color:var(--red);font-weight:700}
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="common.js?v=1228b"></script>
-<script src="mail.js?v=1228b"></script>
+<script src="common.js?v=1228c"></script>
+<script src="mail.js?v=1228c"></script>
+<script src="roster-match.js?v=1228c"></script>
 <script>
 let ME, STAFF = [], PROJ = [], SCORE_CTX = null;
 const staffName = id => { const s = STAFF.find(x => x.user_id === id); return s ? s.name + (s.active ? '' : '（已停用）') : '—'; };
@@ -1327,19 +1328,20 @@ async function loadRoster() {
   v.innerHTML = `
     <div class="row" style="justify-content:space-between;margin-bottom:14px">
       <p class="muted" style="margin:0;max-width:720px">主持人用「員工代號＋姓名＋身分證後四碼」自行開通帳號。後四碼只存加密後的值，任何人（包含系統管理者）都看不到原本的數字。</p>
-      ${canManage() ? '<div class="row"><button class="btn ghost" id="tpl">下載匯入範本</button><button class="btn" id="imp">匯入名冊／後四碼</button></div>' : ''}
+      ${canManage() ? '<div class="row"><button class="btn ghost" id="tpl">下載匯入範本</button><button class="btn ghost" id="imp">匯入名冊／後四碼</button><button class="btn" id="rmatch">從全院名單比對</button></div>' : ''}
     </div>
     <div class="rsum">
       <div class="stat"><b>${n}</b><span>名冊人數</span></div>
       <div class="stat ${n - l4 ? 'warn' : 'ok'}"><b>${n - l4}</b><span>尚未設定後四碼（無法開通）</span></div>
+      <div class="stat ${ROSTER.filter(r => !r.has_mail).length ? 'warn' : 'ok'}"><b>${ROSTER.filter(r => !r.has_mail).length}</b><span>沒有通知信箱（收不到提醒信）</span></div>
       <div class="stat ok"><b>${act}</b><span>已開通帳號</span></div>
       <div class="stat ${lk ? 'alert' : 'ok'}"><b>${lk}</b><span>輸錯被暫停</span></div>
     </div>
     <div class="filters"><div><label class="sr" for="rq">搜尋</label><input id="rq" type="search" placeholder="搜尋員工代號或姓名" value="${esc(RF.q)}"></div>
       <div><label class="sr" for="rf">篩選</label><select id="rf">
         <option value="">全部</option><option value="nol4">尚未設定後四碼</option><option value="ready">可開通（已設定、未開通）</option>
-        <option value="act">已開通</option><option value="lock">輸錯被暫停</option></select></div><div></div></div>
-    <div class="tw"><table><thead><tr><th>員工代號</th><th>姓名</th><th>計畫數</th><th>身分證後四碼</th><th>帳號</th>${canManage() ? '<th>操作</th>' : ''}</tr></thead><tbody id="rt"></tbody></table></div>`;
+        <option value="nomail">沒有通知信箱</option><option value="act">已開通</option><option value="lock">輸錯被暫停</option></select></div><div></div></div>
+    <div class="tw"><table><thead><tr><th>員工代號</th><th>姓名</th><th>計畫數</th><th>身分證後四碼</th><th>通知信箱</th><th>帳號</th>${canManage() ? '<th>操作</th>' : ''}</tr></thead><tbody id="rt"></tbody></table></div>`;
   $('#rf').value = RF.f;
   const draw = () => {
     RF = { q: $('#rq').value.trim().toLowerCase(), f: $('#rf').value };
@@ -1348,18 +1350,20 @@ async function loadRoster() {
       if (RF.f === 'nol4') return !r.has_last4;
       if (RF.f === 'ready') return r.has_last4 && !r.activated;
       if (RF.f === 'act') return r.activated;
+      if (RF.f === 'nomail') return !r.has_mail;
       if (RF.f === 'lock') return r.locked;
       return true;
     });
     $('#rt').innerHTML = rows.length ? rows.map(r => `<tr>
       <td>${esc(r.emp)}</td><td>${esc(r.name)}${r.active ? '' : ' <span class="pill mute">停用</span>'}</td><td>${r.project_count}</td>
       <td>${r.has_last4 ? '<span class="pill ok">已設定</span>' : '<span class="pill warn">未設定</span>'}</td>
+      <td>${r.has_mail ? '<span class="pill ok">有</span>' : '<span class="pill warn">沒有</span>'}</td>
       <td>${r.locked ? '<span class="pill bad">輸錯暫停中</span>' : r.activated ? `<span class="pill ok">已開通</span> <span class="muted" style="font-size:12px">${new Date(r.activated_at).toLocaleDateString('zh-TW')}</span>` : '<span class="pill mute">未開通</span>'}</td>
       ${canManage() ? `<td class="row" style="gap:6px">
         <button class="btn small ghost" data-act="l4" data-emp="${esc(r.emp)}">${r.has_last4 ? '更正後四碼' : '設定後四碼'}</button>
         ${r.locked ? `<button class="btn small" data-act="unlock" data-emp="${esc(r.emp)}">解除暫停</button>` : ''}
         ${r.activated ? `<button class="btn small danger" data-act="reset" data-emp="${esc(r.emp)}">重設帳號</button>` : ''}</td>` : ''}
-    </tr>`).join('') : `<tr><td colspan="6"><div class="empty">沒有符合的主持人</div></td></tr>`;
+    </tr>`).join('') : `<tr><td colspan="7"><div class="empty">沒有符合的主持人</div></td></tr>`;
   };
   $('#rq').addEventListener('input', draw); $('#rf').addEventListener('change', draw); draw();
   if (!canManage()) return;
@@ -1368,6 +1372,7 @@ async function loadRoster() {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = '主持人名冊匯入範本.csv'; a.click();
   };
   $('#imp').onclick = importRoster;
+  $('#rmatch').onclick = rosterMatchDlg;
   $('#rt').onclick = async (e) => {
     const b = e.target.closest('button[data-act]'); if (!b) return;
     const r = ROSTER.find(x => x.emp === b.dataset.emp);

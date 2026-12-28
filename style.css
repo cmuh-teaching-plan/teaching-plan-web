@@ -177,3 +177,5 @@ td.nw,th.nw{white-space:nowrap}
 .sex label{display:flex;gap:8px;align-items:center;font-size:14px}.sex input{flex:1}
 .pill.blue{background:#E6F0FA;color:#1F4E79}
 .srow input{width:auto;flex:none;margin-top:4px}.srow>span{flex:1;min-width:0}
+.rmmap{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}.rmmap label{display:flex;flex-direction:column;gap:4px;font-weight:700;font-size:14px}.rmmap .req{color:#B42318}
+.banner.ok{background:#E3F3EC;color:#1E5E4B;border:1px solid #B4DCC9}
