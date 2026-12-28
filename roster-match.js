@@ -8,6 +8,8 @@ const RM_KEYS = {
   mail: ['院內信箱', '公務信箱', 'E-mail', 'Email', 'email', 'mail', 'Mail', '信箱', '電子郵件', '郵件'],
 };
 const rmNorm = (s) => String(s ?? '').replace(/\s/g, '');
+// 名單姓名可能寫成「鍾佩真:Pei-Chen Chung」「黃美珠（HUANG MEI-CHU）」：只取中文姓名部分來核對
+const rmCname = (s) => String(s ?? '').split(/[:：(（\/｜|,，]/)[0].replace(/[A-Za-z.\-]/g, '').trim();
 const rmEmpKey = (s) => { const e = String(s ?? '').trim().toUpperCase(); const m = e.match(/^([A-Z]?)0*(\d+)$/); return m ? m[1] + m[2] : e; };
 
 function rmFindHeader(aoa) {
@@ -88,7 +90,7 @@ async function rosterMatchDlg() {
       if (!n || seen.has(n.emp)) continue;       // 不是系統需要的人：直接略過，不保留
       const l = c.id >= 0 ? toLast4(r[c.id]) : { v: '' };
       const mail = c.mail >= 0 ? String(r[c.mail] ?? '').trim().toLowerCase() : '';
-      const nm = c.name >= 0 ? String(r[c.name] ?? '').trim() : '';
+      const nm = c.name >= 0 ? rmCname(r[c.name]) : '';
       seen.set(n.emp, { emp: n.emp, sys: n.name, name: nm, last4: l.v || '', l4err: l.err || '', mail: /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(mail) ? mail : '',
         badMail: !!mail && !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(mail), n, loose, code: String(r[c.emp] ?? '').trim(), diff: !!nm && !!n.name && rmNorm(nm) !== rmNorm(n.name) });
     }
@@ -124,7 +126,7 @@ async function rosterMatchDlg() {
     $('#rmX', d).onclick = close;
     $('#rmOk', d).onclick = async () => {
       const rows = $$('#rmStep input[data-i]:checked', d).map(c => matched[+c.dataset.i])
-        .map(x => ({ emp: x.emp, name: x.name || x.sys, last4: x.last4, mail: x.mail })).filter(x => x.last4 || x.mail);
+        .map(x => ({ emp: x.emp, name: x.sys || x.name, last4: x.last4, mail: x.mail })).filter(x => x.last4 || x.mail);
       if (!rows.length) return err('沒有勾選可匯入的資料');
       if (!confirm(`確定匯入 ${rows.length} 位的後四碼／院內信箱？`)) return;
       $('#rmOk', d).disabled = true;
