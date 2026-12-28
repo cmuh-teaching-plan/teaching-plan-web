@@ -250,14 +250,18 @@ function drawMailEditor() {
   if ($('#mSend')) $('#mSend').onclick = async () => { if (MAIL.dirty && !(await save(true))) return; mailSendDlg(Object.assign({}, t, ED.get())); };
 }
 
+// 預覽框：不執行任何程式（sandbox 不含 allow-scripts），只為了量高度讓整封信完整顯示
+function mailFrame(f, html) {
+  f.onload = () => { try { const h = f.contentDocument.documentElement.scrollHeight; f.style.height = Math.max(360, h + 8) + 'px'; } catch { f.style.height = '1200px'; } };
+  f.srcdoc = html;
+}
 async function mailPreview(box, subject, body, vars, attachments, key) {
   const { data, error } = await sb.rpc('mail_preview', { p_subject: subject, p_body: body, p_vars: vars || null, p_key: key || null });
   if (error) { box.innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
   const html = await mailToEditor(data.html);
   box.innerHTML = `<div class="mprevh"><b>主旨：</b>${esc(data.subject)}${(attachments || []).length ? `<br><b>附件：</b>${attachments.map(a => '📎 ' + esc(a.name)).join('　')}` : ''}</div>
-    <iframe class="mframe" sandbox title="信件預覽"></iframe><p class="hint">〔　〕欄位以示意資料帶入；實際寄出時換成每位收件人的資料。</p>`;
-  const f = $('iframe', box); f.srcdoc = html;
-  f.onload = () => { try { f.style.height = Math.max(320, f.contentDocument.body.scrollHeight + 20) + 'px'; } catch { /* sandbox */ } };
+    <iframe class="mframe" sandbox="allow-same-origin allow-popups" title="信件預覽"></iframe><p class="hint">〔　〕欄位以示意資料帶入；實際寄出時換成每位收件人的資料。</p>`;
+  mailFrame($('iframe', box), html);
 }
 
 /* ---------- 選收件人寄出 ---------- */
@@ -357,7 +361,7 @@ async function drawMailLog(failedOnly) {
   $$('[data-see]', box).forEach(b => b.onclick = async () => {
     const { data: h, error: e } = await sb.rpc('mail_log_html', { p_id: +b.dataset.see });
     if (e || !h) return toast(e ? errText(e) : '無法顯示');
-    const d = openDialog(`<h3>寄出的信</h3><iframe class="mframe" sandbox title="寄出的信"></iframe><div class="acts"><button class="btn" id="x">關閉</button></div>`, { wide: true });
-    $('iframe', d).srcdoc = await mailToEditor(h); $('#x', d).onclick = d.close;
+    const d = openDialog(`<h3>寄出的信</h3><iframe class="mframe" sandbox="allow-same-origin allow-popups" title="寄出的信"></iframe><div class="acts"><button class="btn" id="x">關閉</button></div>`, { wide: true });
+    mailFrame($('iframe', d), await mailToEditor(h)); $('#x', d).onclick = d.close;
   });
 }
