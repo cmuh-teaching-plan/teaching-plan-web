@@ -74,22 +74,47 @@ function eligFromTodo() {
   return out;
 }
 async function loadApps() {
-  const { data: apps } = await sb.from('applications').select('id,title,status,category,created_at,submitted_at,decided_at,decision_note,project_code,co_members,name,mail,tel,unit,unit_code,elig,draft_step,applicant_emp').order('created_at', { ascending: false });
+  const [cyc, { data: apps }, { data: files }] = await Promise.all([getCycle(),
+    sb.from('applications').select('id,title,status,category,created_at,submitted_at,decided_at,decision_note,project_code,co_members,name,mail,tel,unit,unit_code,elig,draft_step,applicant_emp,accepted_at,admin_review,proposal_at').order('created_at', { ascending: false }),
+    sb.from('app_files').select('id,application_id,storage_path,file_name,size_bytes,uploaded_at,received_at,returned_at,return_note,deleted_at').is('deleted_at', null).order('uploaded_at', { ascending: false })]);
   const list = (apps || []).filter(a => a.status !== 'draft'), draft = (apps || []).find(a => a.status === 'draft');
+  const canApply = !cyc.apply_from || cyc.apply_open;
+  const card = (a) => {
+    const fs = (files || []).filter(f => f.application_id === a.id), ar = a.admin_review || {};
+    const fix = ar.result === 'fix' && !ar.resubmitted_at, canUp = a.status === 'submitted' && a.accepted_at && (cyc.proposal_open || ar.result === 'fix');
+    const S = [['送出申請表', true], ['教學部受理', !!a.accepted_at], ['繳交計畫書', fs.length > 0], ['行政審查', ar.result === 'pass'], ['委員審查', a.status !== 'submitted'], ['審查結果', a.status !== 'submitted']];
+    const now = S.findIndex(x => !x[1]);
+    const steps = `<ol class="wiz" aria-label="申請進度" style="margin:10px 0">${S.map(([t, ok], i) => `<li class="${ok ? 'done' : i === now ? 'on' : ''}"><i>${ok ? '✓' : i + 1}</i><span>${t}</span></li>`).join('')}</ol>`;
+    let body = '';
+    if (a.status === 'approved') body = `<p style="margin:0"><span class="pill ok">已核定</span> 計畫編號 <b>${esc(a.project_code)}</b>，請到下方「我的計畫」查看。</p>`;
+    else if (a.status === 'rejected') body = `<p style="margin:0"><span class="pill bad">未核定</span> ${esc(a.decision_note || '')}</p>`;
+    else {
+      if (!a.accepted_at) body += `<p class="hint" style="margin:0 0 8px">教學部受理後，就可以在這裡上傳完整計畫書${cyc.proposal_from ? `（${md(cyc.proposal_from)}–${md(cyc.proposal_to)}）` : ''}。</p>`;
+      if (fix) body += `<div class="banner warn" style="margin:0 0 8px"><b>行政審查：需要補件</b>（請於 ${esc(ar.fix_due || '')} 前補傳）<div>${esc(ar.note || '')}</div></div>`;
+      else if (ar.result === 'pass') body += `<p style="margin:0 0 8px"><span class="pill ok">行政審查通過</span> 已送委員審查，結果將於 7 月底前通知。</p>`;
+      if (a.accepted_at) {
+        body += `<h4 class="sec-h" style="margin-top:4px">完整計畫書</h4>` + (fs.length ? `<ul class="files">${fs.map(f => `<li><span class="pill ${f.received_at ? 'ok' : f.returned_at ? 'bad' : 'mute'}">${f.received_at ? '已收件' : f.returned_at ? '退回' : '待教學部確認'}</span>
+          <button class="linkbtn fn" data-dl="${esc(f.storage_path)}" data-nm="${esc(f.file_name)}">${esc(f.file_name)}</button><span class="fm">${fileSize(f.size_bytes)}・${when(f.uploaded_at)}</span>${f.returned_at ? `<span class="fa fm">${esc(f.return_note || '')}</span>` : ''}</li>`).join('')}</ul>` : '<p class="muted" style="margin:0">尚未上傳。</p>');
+        body += canUp ? `<div class="row" style="margin-top:10px"><label class="btn small" style="cursor:pointer">${fs.length ? '上傳新版本' : '上傳計畫書'}<input type="file" accept=".pdf,.doc,.docx" data-up="${a.id}" hidden></label><span class="hint">PDF 或 Word，30 MB 內；以最後上傳的版本為準</span></div>`
+          : cyc.proposal_from && cyc.today < cyc.proposal_from ? `<p class="hint" style="margin:8px 0 0">計畫書繳交期間：${md(cyc.proposal_from)}–${md(cyc.proposal_to)}</p>` : '';
+      }
+      if (canApply && !draft && !a.accepted_at) body += `<div class="row" style="margin-top:10px"><button class="btn small ghost" data-wd="${a.id}">撤回修改申請表</button></div>`;
+    }
+    return `<div style="border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-top:12px">
+      <div class="row" style="justify-content:space-between"><b style="font-size:16px">${esc(a.title)}</b><span class="fm muted">${esc(a.category || '')}・送出 ${when(a.submitted_at || a.created_at)}</span></div>${steps}${body}</div>`;
+  };
   $('#apps').innerHTML = `<div class="card" style="margin-bottom:20px">
-    <div class="row" style="justify-content:space-between"><h2 style="margin:0;font-size:18px">我的申請案</h2><button class="btn small" id="newApp">${draft ? '繼續填寫草稿' : '申請新計畫'}</button></div>
-    ${list.length ? `<ul class="files">${list.map(a => { const [t, c] = APP_STATUS[a.status]; return `<li><span class="pill ${c}">${t}</span><span class="fn">${esc(a.title)}</span>
-      <span class="fm">${esc(a.category || '')}・送出 ${when(a.submitted_at || a.created_at)}</span>
-      <span class="fa">${a.status === 'approved' ? `計畫編號 <b>${esc(a.project_code)}</b>` : a.status === 'rejected' ? `<span class="fm">${esc(a.decision_note || '')}</span>` : a.status === 'submitted' && !draft ? `<button class="btn small ghost" data-wd="${a.id}">撤回修改</button>` : ''}</span></li>`; }).join('')}</ul>`
-      : `<p class="muted" style="margin:10px 0 0">${draft ? '您有一份尚未送出的申請草稿。' : '目前沒有申請紀錄。'}</p>`}
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0;font-size:18px">我的申請</h2>${canApply ? `<button class="btn small" id="newApp">${draft ? '繼續填寫草稿' : '申請新計畫'}</button>` : ''}</div>
+    <p class="hint" style="margin:6px 0 0">${cycleText(cyc)}</p>
+    ${list.length ? list.map(card).join('') : `<p class="muted" style="margin:10px 0 0">${draft ? '您有一份尚未送出的申請草稿。' : '目前沒有申請紀錄。'}</p>`}
     <div id="wizBox" style="margin-top:16px" hidden></div></div>`;
-  $('#newApp').onclick = async () => {
+  if ($('#newApp')) $('#newApp').onclick = async () => {
     const box = $('#wizBox'); box.hidden = false; $('#newApp').hidden = true;
     const { data: pub } = await sb.rpc('list_public_projects');
     applyForm(box, {
-      mode: 'login', me: { emp: ME.emp, name: ME.name }, draft, projects: pub || [], elig: eligFromTodo,
+      mode: 'login', me: { emp: ME.emp, name: ME.name }, draft, projects: pub || [], elig: eligFromTodo, banner: cycleText(cyc),
       save: async (v, submit) => { const { error } = await sb.rpc('save_application', { p: v, p_submit: submit }); if (error) throw new Error(errText(error)); },
-      done: () => { toast('申請已送出，教學部審核後會通知您', 5000); loadApps(); loadTodo(); }
+      done: () => { toast('申請已送出，教學部受理後就可以上傳計畫書', 5000); loadApps(); loadTodo(); }
     });
     box.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -98,6 +123,13 @@ async function loadApps() {
     const { error } = await sb.rpc('withdraw_application', { p_id: +b.dataset.wd });
     if (error) return toast(errText(error));
     toast('已撤回為草稿'); loadApps();
+  });
+  $('#apps').querySelectorAll('[data-dl]').forEach(b => b.onclick = () => downloadFile(b.dataset.dl, b.dataset.nm));
+  $('#apps').querySelectorAll('[data-up]').forEach(inp => inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    toast('上傳中…');
+    try { await uploadAppFile(+inp.dataset.up, f); toast('計畫書已上傳，教學部確認後會標示「已收件」', 5000); loadApps(); }
+    catch (x) { toast(x.message, 6000); }
   });
 }
 /* ---------- 首頁待辦 ---------- */

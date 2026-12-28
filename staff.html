@@ -908,21 +908,53 @@ let AF = 'submitted';
 async function loadApps() {
   const v = $('#v-apps'); v.innerHTML = '<div class="loading">載入中…</div>';
   await ensureProj();
-  const { data, error } = await sb.from('applications').select('*').neq('status', 'draft').order('created_at', { ascending: false });
+  const [{ data, error }, cyc, { data: af }] = await Promise.all([sb.from('applications').select('*').neq('status', 'draft').order('created_at', { ascending: false }),
+    getCycle(), sb.from('app_files').select('id,application_id,storage_path,file_name,size_bytes,uploaded_at,received_at,returned_at,return_note').is('deleted_at', null).order('uploaded_at', { ascending: false })]);
   if (error) { v.innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
+  APPFILES = af || []; CYC = cyc;
   const n = k => data.filter(a => a.status === k).length;
   updAppBadge(n('submitted'));
   const rows = data.filter(a => !AF || a.status === AF);
   v.innerHTML = `
     <div class="stiles">${[['submitted', '審核中', 'orange'], ['approved', '已核定', ''], ['rejected', '未核定', ''], ['', '全部', '']].map(([k, t, c]) => `<button class="stile ${c} ${AF === k ? 'sel' : ''}" data-af="${k}"><b>${k ? n(k) : data.length}</b><span>${t}</span></button>`).join('')}</div>
-    <p class="hint">主持人可登入後在「我的計畫」申請（可存草稿），尚未開通帳號的同仁可在 <a href="apply.html" target="_blank">免登入申請頁</a> 送出。核定後系統自動編號、建立計畫，並把主持人與共同主持人加入名冊。</p>
-    <div class="tw"><table><thead><tr><th>送出時間</th><th>主持人</th><th>單位</th><th>類別</th><th>計畫名稱</th><th>來源</th><th>狀態</th></tr></thead><tbody id="at2">
-      ${rows.map(a => { const [t, c] = APP_STATUS[a.status]; return `<tr class="click" tabindex="0" data-app="${a.id}"><td>${when(a.submitted_at || a.created_at)}</td><td>${esc(a.name)}<br><span class="muted">${esc(a.applicant_emp)}</span></td><td>${esc(a.unit || '')}</td><td>${esc(a.category || '')}</td><td>${esc(a.title)}</td>
-        <td>${a.source === 'public' ? '<span class="pill mute">免登入</span>' : '<span class="pill">登入申請</span>'}</td><td><span class="pill ${c}">${t}</span>${a.project_code ? `<br><span class="muted">${esc(a.project_code)}</span>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="7" class="empty">沒有申請案</td></tr>'}
+    <div class="card" style="box-shadow:none;border:1px solid var(--line);padding:12px 16px;margin:12px 0"><div class="row" style="justify-content:space-between">
+      <span>${cyc.apply_from ? cycleText(cyc) + ` <span class="pill ${cyc.apply_open ? 'ok' : 'mute'}">申請表${cyc.apply_open ? '開放中' : '未開放'}</span> <span class="pill ${cyc.proposal_open ? 'ok' : 'mute'}">計畫書${cyc.proposal_open ? '開放中' : '未開放'}</span>` : '<b>尚未設定申請期間</b>：目前申請表與計畫書隨時都能送出。'}</span>
+      ${canManage() ? '<button class="btn small ghost" id="cycBtn">設定申請期間</button>' : ''}</div></div>
+    <p class="hint">流程：送出申請表 → <b>受理並開通</b>（輸入身分證後四碼）→ 主持人登入上傳計畫書 → <b>行政審查</b> → 委員審查 → 核定。免登入送出的同仁會拿到一條修改連結，受理前可以自己修改。</p>
+    <div class="tw"><table><thead><tr><th>送出時間</th><th>主持人</th><th>單位</th><th>計畫名稱</th><th>來源</th><th>進度</th><th>狀態</th></tr></thead><tbody id="at2">
+      ${rows.map(a => { const [t, c] = APP_STATUS[a.status]; return `<tr class="click" tabindex="0" data-app="${a.id}"><td>${when(a.submitted_at || a.created_at)}</td><td>${esc(a.name)}<br><span class="muted">${esc(a.applicant_emp)}</span></td><td>${esc(a.unit || '')}</td><td>${esc(a.title)}<br><span class="muted">${esc(a.category || '')}</span></td>
+        <td>${a.source === 'public' ? '<span class="pill mute">免登入</span>' : '<span class="pill">登入申請</span>'}</td><td>${appStage(a)}</td><td><span class="pill ${c}">${t}</span>${a.project_code ? `<br><span class="muted">${esc(a.project_code)}</span>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="7" class="empty">沒有申請案</td></tr>'}
     </tbody></table></div>`;
   v.querySelectorAll('[data-af]').forEach(b => b.onclick = () => { AF = b.dataset.af; loadApps(); });
+  if ($('#cycBtn')) $('#cycBtn').onclick = () => cycleDlg(cyc);
   const open = e => { const r = e.target.closest('[data-app]'); if (r) appDlg(data.find(a => a.id === +r.dataset.app)); };
   $('#at2').onclick = open; $('#at2').onkeydown = e => { if (e.key === 'Enter') open(e); };
+}
+let APPFILES = [], CYC = {};
+function appStage(a) {
+  if (a.status !== 'submitted') return '';
+  const fs = APPFILES.filter(f => f.application_id === a.id), ar = a.admin_review || {};
+  if (ar.result === 'pass') return '<span class="pill ok">行政審查通過</span>';
+  if (ar.result === 'fix') return ar.resubmitted_at ? '<span class="pill warn">已補件，待複查</span>' : `<span class="pill ${ar.fix_due < CYC.today ? 'bad' : 'warn'}">補件中・${esc(md(ar.fix_due || ''))} 前</span>`;
+  if (fs.length) return fs.some(f => !f.received_at && !f.returned_at) ? '<span class="pill warn">計畫書待收件</span>' : '<span class="pill">計畫書已收</span>';
+  return a.accepted_at ? '<span class="pill">已受理・待計畫書</span>' : '<span class="pill warn">待受理</span>';
+}
+function cycleDlg(c) {
+  const d = openDialog(`<h3>設定申請期間</h3><form id="cyf" novalidate>
+    <label for="cy_y">年度（民國）</label><input id="cy_y" value="${esc(c.year || '')}" inputmode="numeric" placeholder="例：116">
+    <div class="row"><div style="flex:1"><label for="cy_af">申請表開始</label><input id="cy_af" type="date" value="${esc(c.apply_from || '')}"></div><div style="flex:1"><label for="cy_at">申請表截止</label><input id="cy_at" type="date" value="${esc(c.apply_to || '')}"></div></div>
+    <div class="row"><div style="flex:1"><label for="cy_pf">計畫書開始</label><input id="cy_pf" type="date" value="${esc(c.proposal_from || '')}"></div><div style="flex:1"><label for="cy_pt">計畫書截止</label><input id="cy_pt" type="date" value="${esc(c.proposal_to || '')}"></div></div>
+    <p class="hint">依作業要點：2–3 月填申請表、4/1–5/31 繳交完整計畫書。期間外系統會自動關閉送出與上傳（行政審查退回補件者不受限）。</p>
+    <div class="err" id="cyE" role="alert"></div>
+    <div class="acts"><button type="button" class="btn ghost" id="cyx">取消</button><button class="btn">儲存</button></div></form>`);
+  $('#cyx', d).onclick = d.close;
+  $('#cyf', d).onsubmit = async e => {
+    e.preventDefault();
+    const p = { year: $('#cy_y', d).value.trim(), apply_from: $('#cy_af', d).value, apply_to: $('#cy_at', d).value, proposal_from: $('#cy_pf', d).value, proposal_to: $('#cy_pt', d).value };
+    const { error } = await sb.rpc('set_cycle', { p });
+    if (error) { $('#cyE', d).textContent = errText(error); return; }
+    d.close(); toast('申請期間已儲存'); loadApps();
+  };
 }
 function updAppBadge(n) { const b = $('#appBadge'); if (!b) return; b.hidden = !n; b.textContent = n; }
 // 資格提醒（依系統資料，與舊系統同一套規則）
@@ -940,6 +972,49 @@ function eligFor(emp, role) {
     if (p.pi_emp === E) out.push({ info: true, t: `${role}　${c}：目前主持中的計畫「${p.name}」` });
   });
   return out;
+}
+
+const AR_CHECKS = [['format', '格式與頁數符合'], ['budget', '經費表說明完整'], ['attach', '附件齊備（含甘特圖）'], ['elig', '主持人及聯絡人資格符合']];
+function flowSecs(a, r) {
+  const fs = APPFILES.filter(f => f.application_id === a.id), ar = a.admin_review || {}, ck = ar.checks || {};
+  const acc = a.accepted_at
+    ? `<p style="margin:0"><span class="pill ok">已受理</span> ${when(a.accepted_at)}・${r && r.activated ? '主持人已開通帳號' : '主持人可用員工代號＋姓名＋身分證後四碼開通帳號'}</p>`
+    : `<div class="row"><label for="ac_l4" style="margin:0">身分證後四碼</label><input id="ac_l4" type="password" inputmode="numeric" maxlength="4" autocomplete="off" style="width:120px" ${r && r.activated ? 'disabled placeholder="不需要"' : ''}><button type="button" class="btn small" id="acOk">受理並開通</button></div>
+       <p class="hint" style="margin:6px 0 0">${r ? (r.activated ? '這位已開通過帳號，受理後即可上傳計畫書。' : r.has_last4 ? '已在名冊且已有後四碼，可留空直接受理；輸入則會更新。' : '已在名冊但還沒有後四碼，請輸入。') : '還不在名冊：請輸入從名單查到的後四碼，受理時一併加入名冊。'}後四碼只存無法還原的雜湊值。</p><div class="err" id="acE" role="alert"></div>`;
+  const files = fs.length ? `<ul class="files">${fs.map(f => `<li><span class="pill ${f.received_at ? 'ok' : f.returned_at ? 'bad' : 'warn'}">${f.received_at ? '已收件' : f.returned_at ? '已退回' : '待收件'}</span>
+      <button type="button" class="linkbtn fn" data-dl="${esc(f.storage_path)}" data-nm="${esc(f.file_name)}">${esc(f.file_name)}</button><span class="fm">${fileSize(f.size_bytes)}・${when(f.uploaded_at)}</span>
+      <span class="fa">${!f.received_at ? `<button type="button" class="btn small" data-rv="${f.id}" data-ok="1">確認收件</button>` : ''}${!f.returned_at ? `<button type="button" class="btn small ghost" data-rv="${f.id}" data-ok="0">退回</button>` : `<span class="fm">${esc(f.return_note || '')}</span>`}</span></li>`).join('')}</ul>`
+    : `<p class="muted" style="margin:0">${a.accepted_at ? '主持人尚未上傳。' : '受理後主持人才能上傳。'}</p>`;
+  const review = `${ar.result ? `<p style="margin:0 0 8px">目前結果：<span class="pill ${ar.result === 'pass' ? 'ok' : ar.result === 'fix' ? 'warn' : 'bad'}">${{ pass: '通過', fix: '退回補件', fail: '不通過' }[ar.result]}</span> ${esc(ar.by || '')}・${when(ar.at)}${ar.fix_due ? `・補件期限 ${esc(ar.fix_due)}` : ''}${ar.resubmitted_at ? `・<b>已於 ${when(ar.resubmitted_at)} 補件</b>` : ''}</p>` : ''}
+    <div class="row" style="gap:6px 18px">${AR_CHECKS.map(([k, t]) => `<label class="chk"><input type="checkbox" data-ck="${k}" ${ck[k] ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
+    <div class="radios" role="radiogroup" aria-label="行政審查結果" style="margin-top:8px">${[['pass', '通過，送委員審查'], ['fix', '退回補件（3 個工作日）'], ['fail', '不通過']].map(([k, t]) => `<label><input type="radio" name="ar_res" value="${k}" ${ar.result === k ? 'checked' : ''}>${t}</label>`).join('')}</div>
+    <label for="ar_note">缺件項目或原因（主持人會看到）</label><textarea id="ar_note" rows="2">${esc(ar.note || '')}</textarea>
+    <div class="row"><button type="button" class="btn small" id="arOk">儲存行政審查</button><span class="err" id="arE" role="alert" style="margin:0"></span></div>`;
+  return `<h4 class="sec-h">① 受理並開通</h4>${acc}<h4 class="sec-h">② 完整計畫書</h4>${files}<h4 class="sec-h">③ 行政審查（附件二）</h4>${review}`;
+}
+function bindFlow(d, a) {
+  const again = async (msg) => { toast(msg); d.close(); await loadApps(); };
+  if ($('#acOk', d)) $('#acOk', d).onclick = async () => {
+    const { data, error } = await sb.rpc('accept_application', { p_id: a.id, p_last4: $('#ac_l4', d).value.trim() || null });
+    if (error) { $('#acE', d).textContent = errText(error); return; }
+    again(data === 'activated' ? '已受理。主持人已有帳號，可直接登入上傳計畫書' : '已受理並加入名冊。請通知主持人用員工代號＋姓名＋身分證後四碼開通帳號');
+  };
+  d.querySelectorAll('[data-dl]').forEach(b => b.onclick = () => downloadFile(b.dataset.dl, b.dataset.nm));
+  d.querySelectorAll('[data-rv]').forEach(b => b.onclick = async () => {
+    const ok = b.dataset.ok === '1'; let note = null;
+    if (!ok) { note = prompt('退回原因（主持人會看到）'); if (!note) return; }
+    const { error } = await sb.rpc('review_app_file', { p_id: b.dataset.rv, p_ok: ok, p_note: note });
+    if (error) return toast(errText(error));
+    again(ok ? '已確認收件' : '已退回');
+  });
+  if ($('#arOk', d)) $('#arOk', d).onclick = async () => {
+    const res = (d.querySelector('input[name=ar_res]:checked') || {}).value;
+    const checks = {}; d.querySelectorAll('[data-ck]').forEach(c => checks[c.dataset.ck] = c.checked);
+    if (res === 'fail' && !confirm('不通過會直接把這件申請標為「未核定」。確定嗎？')) return;
+    const { error } = await sb.rpc('admin_review', { p_id: a.id, p: { result: res, note: $('#ar_note', d).value.trim(), checks } });
+    if (error) { $('#arE', d).textContent = errText(error); return; }
+    again(res === 'fix' ? '已退回補件，主持人在「我的申請」會看到缺件項目與期限' : '行政審查已儲存');
+  };
 }
 async function appDlg(a) {
   if (!Object.keys(OV).length) await loadOverviewData();
@@ -962,13 +1037,15 @@ async function appDlg(a) {
     ${el.filter(x => !x.info).length ? `<div class="banner warn" style="margin-top:12px"><b>資格提醒</b>（依系統資料，正式資格由教學部判斷）${el.filter(x => !x.info).map(x => `<div>${x.bad ? '✕' : '！'} ${esc(x.t)}</div>`).join('')}</div>` : '<p class="hint" style="margin-top:12px">資格提醒：依系統資料，主持人與共同主持人沒有逾期或展延中的計畫。</p>'}
     ${el.filter(x => x.info).length ? `<p class="hint">${el.filter(x => x.info).map(x => esc(x.t)).join('<br>')}</p>` : ''}
     ${sim.length ? `<div class="card" style="box-shadow:none;border:1px solid var(--line);margin-top:10px"><b>相似計畫</b>${sim.map(x => `<div class="hint">${Math.round(x.s * 100)}%　${esc(x.p.code)} ${esc(x.p.name)}（${esc(x.p.pi_name || '')}）</div>`).join('')}</div>` : ''}
+    ${a.status === 'submitted' && canManage() ? flowSecs(a, inRoster) : ''}
     ${ro ? '<div class="acts"><button class="btn ghost" id="ax">關閉</button></div>' : `
-    <form id="adf" novalidate><h4 class="sec-h">核定資料</h4>${await projFields({ year: a.year, category: a.category })}
+    <form id="adf" novalidate><h4 class="sec-h">④ 審查後核定</h4>${(a.admin_review || {}).result !== 'pass' ? '<p class="hint" style="margin:0 0 8px">提醒：這件尚未通過行政審查。</p>' : ''}${await projFields({ year: a.year, category: a.category })}
       <label for="ad_note">備註／退回原因</label><input id="ad_note">
       <div class="err" id="adE" role="alert"></div>
       <div class="acts"><button type="button" class="btn ghost" id="ax">取消</button><button type="button" class="btn danger" id="adNo">退回</button><button class="btn" id="adOk">核定並建立計畫</button></div></form>`}`, { wide: true });
   $('#ax', d).onclick = d.close;
   if (ro) return;
+  bindFlow(d, a);
   const go = async approve => {
     const p = Object.assign(pfVals(d), { note: $('#ad_note', d).value.trim() });
     if (!approve && !p.note) { $('#adE', d).textContent = '退回時請在「備註／退回原因」填寫原因'; $('#ad_note', d).focus(); return; }

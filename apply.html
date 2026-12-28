@@ -10,27 +10,62 @@
   <a class="btn" href="login.html">登入</a>
 </div></header>
 <main class="main" style="max-width:900px">
-  <h1 style="margin:0 0 6px;font-size:24px">申請教學改進計畫</h1>
-  <p class="muted" style="margin:0 0 18px">已有帳號的計畫主持人，請<a href="login.html">登入</a>後在「我的計畫」申請，可以存草稿、查看審核進度。<br>還沒有帳號的同仁，可以直接在這裡填寫送出，教學部審核核定後會為您開通帳號。</p>
+  <h1 style="margin:0 0 6px;font-size:24px" id="ttl">申請教學改進計畫</h1>
+  <p class="muted" style="margin:0 0 18px" id="lead">已有帳號的計畫主持人，請<a href="login.html">登入</a>後在「我的計畫」申請，可以存草稿、查看審核進度。<br>還沒有帳號的同仁，可以直接在這裡填寫送出，教學部受理後會為您開通帳號，之後登入上傳完整計畫書。</p>
   <div class="card" id="box"><div class="loading">載入中…</div></div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="common.js"></script>
 <script>
+const Q = new URLSearchParams(location.search), QID = +Q.get('id') || 0, QT = Q.get('t') || '';
+const linkFor = (id, t) => `${location.origin}${location.pathname}?id=${id}&t=${t}`;
+function showDone(v, id, t) {
+  const url = linkFor(id, t);
+  $('#box').innerHTML = `<h2 style="margin:0 0 8px;font-size:20px">申請單已送出</h2>
+    <p style="margin:0 0 12px">教學部已收到「${esc(v.title)}」的申請。</p>
+    <div class="banner warn" style="margin:0 0 12px"><b>請保存下面這個修改連結</b>（只會顯示這一次）。教學部受理前、申請期間內，可以用它修改申請內容。
+      <div class="row" style="margin-top:8px"><input id="lk" value="${esc(url)}" readonly style="flex:1;min-width:0" aria-label="修改連結"><button class="btn small" id="cp">複製</button></div></div>
+    <p class="hint" style="margin:0 0 4px"><b>接下來：</b>教學部受理後，會以您留下的信箱通知開通帳號；開通後登入「我的計畫」，在繳交期間內上傳完整計畫書。</p>
+    <div class="acts" style="justify-content:flex-start"><a class="btn ghost" href="guide.html">申請流程與作業要點</a><a class="btn" href="index.html">回到公開查詢</a></div>`;
+  $('#cp').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('已複製修改連結'); } catch { $('#lk').select(); } };
+}
 (async () => {
-  const { data } = await sb.rpc('list_public_projects');
-  applyForm($('#box'), {
-    mode: 'public', projects: data || [],
-    save: async (v) => {
-      const { error } = await sb.rpc('submit_application_public', { p: v });
-      if (error) throw new Error(errText(error));
-    },
-    done: (v) => {
-      $('#box').innerHTML = `<h2 style="margin:0 0 8px;font-size:20px">申請單已送出</h2>
-        <p style="margin:0 0 8px">教學部已收到「${esc(v.title)}」的申請，審核後會以您留下的信箱或電話聯繫。</p>
-        <p class="hint" style="margin:0">接下來：請依作業要點於 4/1–5/31 繳交完整計畫書。核定後教學部會開通您的帳號，之後即可登入查看計畫、上傳報告與留言。</p>
-        <div class="acts" style="justify-content:flex-start"><a class="btn" href="index.html">回到公開查詢</a></div>`;
+  const [cyc, pub] = await Promise.all([getCycle(), sb.rpc('list_public_projects').then(r => r.data || [])]);
+  // 用修改連結進來
+  if (QID && QT) {
+    $('#ttl').textContent = '修改我的申請'; $('#lead').textContent = '這是您送出申請時取得的專屬修改連結，請勿轉傳。';
+    const { data: a, error } = await sb.rpc('app_by_token', { p_id: QID, p_token: QT });
+    if (error || !a) { $('#box').innerHTML = '<p class="err" style="margin:0">修改連結不正確或已失效。如需協助請洽教學部。</p>'; return; }
+    if (!a.editable) {
+      const why = a.status !== 'submitted' ? `這件申請目前狀態為「${esc((APP_STATUS[a.status] || [a.status])[0])}」。` : a.accepted ? '教學部已受理，請登入後在「我的計畫 → 我的申請」查看與上傳計畫書。' : '申請期間已結束，無法再修改；如需更正請洽教學部。';
+      $('#box').innerHTML = `<h2 style="margin:0 0 8px;font-size:18px">${esc(a.title)}</h2><p style="margin:0">${why}</p>${a.accepted ? '<div class="acts" style="justify-content:flex-start"><a class="btn" href="login.html">登入</a></div>' : ''}`;
+      return;
     }
+    applyForm($('#box'), {
+      mode: 'public', projects: pub, banner: cycleText(cyc), submitLabel: '儲存修改', me: { emp: a.emp, name: a.name },
+      draft: Object.assign({}, a, { applicant_emp: a.emp, elig: true }),
+      save: async (v) => { const { error } = await sb.rpc('update_app_by_token', { p_id: QID, p_token: QT, p: v }); if (error) throw new Error(errText(error)); },
+      done: () => { $('#box').innerHTML = '<h2 style="margin:0 0 8px;font-size:20px">修改已儲存</h2><p style="margin:0">教學部會以最新內容審核。這個修改連結在受理前仍然有效。</p>'; }
+    });
+    return;
+  }
+  if (cyc.apply_from && !cyc.apply_open) {
+    const before = cyc.today < cyc.apply_from;
+    $('#box').innerHTML = `<h2 style="margin:0 0 8px;font-size:20px">${before ? '尚未開放申請' : '申請期間已結束'}</h2>
+      <p style="margin:0 0 8px">${cycleText(cyc)}</p>
+      <p class="hint" style="margin:0">${before ? '開放後即可在這裡填寫申請表。' : '已送出申請的同仁，請登入後在「我的計畫 → 我的申請」查看進度與上傳計畫書。'}</p>
+      <div class="acts" style="justify-content:flex-start"><a class="btn ghost" href="guide.html">申請流程與作業要點</a><a class="btn" href="login.html">登入</a></div>`;
+    return;
+  }
+  let last = null;
+  applyForm($('#box'), {
+    mode: 'public', projects: pub, banner: cycleText(cyc),
+    save: async (v) => {
+      const { data, error } = await sb.rpc('submit_application_public', { p: v });
+      if (error) throw new Error(errText(error));
+      last = data;
+    },
+    done: (v) => showDone(v, last.id, last.token)
   });
 })();
 </script></body></html>

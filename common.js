@@ -90,6 +90,23 @@ async function downloadFile(path, name) {
   if (error) return toast(errText(error));
   location.href = data.signedUrl;
 }
+/* 計畫書（核定前，放在 reports/apps/{申請案id}/） */
+async function uploadAppFile(appId, file) {
+  if (!/\.(pdf|docx?)$/i.test(file.name)) throw new Error('計畫書請上傳 PDF 或 Word 檔');
+  if (file.size > 30 * 1024 * 1024) throw new Error('檔案超過 30 MB，請壓縮後再上傳');
+  const path = `apps/${appId}/${crypto.randomUUID()}.${file.name.split('.').pop().toLowerCase()}`;
+  const { error: e1 } = await sb.storage.from('reports').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+  if (e1) throw new Error(/mime|type/i.test(e1.message) ? '不支援這種檔案格式' : errText(e1));
+  const { error: e2 } = await sb.rpc('register_app_file', { p_app: appId, p_path: path, p_name: file.name, p_size: file.size });
+  if (e2) throw new Error(errText(e2));
+}
+/* 申請期間：get_cycle() → 文字 */
+const md = (d) => d ? `${+d.slice(5, 7)}/${+d.slice(8, 10)}` : '';
+async function getCycle() { const { data } = await sb.rpc('get_cycle'); return data || {}; }
+function cycleText(c) {
+  if (!c || !c.apply_from) return APPLY_WINDOW;
+  return `${esc(c.year)} 年度：申請表 <b>${md(c.apply_from)}–${md(c.apply_to)}</b>，完整計畫書 <b>${md(c.proposal_from)}–${md(c.proposal_to)}</b>（登入後在「我的申請」上傳）。`;
+}
 const fileSize = (n) => n == null ? '' : n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 const when = (t) => t ? new Date(t).toLocaleString('zh-TW', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
@@ -171,7 +188,7 @@ function applyForm(box, opt) {
   const f = (k, label, inner, hint = '') => `<div class="af" data-k="${k}"><label for="a_${k}">${label}<i aria-hidden="true">*</i></label>${inner}<div class="err" role="alert"></div>${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
   const inp = (k, v, ph = '', extra = '') => `<input id="a_${k}" value="${esc(v || '')}" placeholder="${esc(ph)}" autocomplete="off" ${extra}>`;
   box.innerHTML = `
-    <div class="banner info" style="margin-bottom:14px">${APPLY_WINDOW}</div>
+    <div class="banner info" style="margin-bottom:14px">${opt.banner || APPLY_WINDOW}</div>
     <ol class="wiz" aria-label="申請步驟">${APPLY_STEPS.map(([n], i) => `<li data-i="${i}"><i>${i + 1}</i><span>${n}</span></li>`).join('')}</ol>
     <form class="aform" novalidate>
       <div class="ast" data-s="0">
@@ -221,7 +238,7 @@ function applyForm(box, opt) {
     box.querySelectorAll('.wiz li').forEach(li => { const i = +li.dataset.i; li.className = i === step ? 'on' : i < step ? 'done' : ''; li.querySelector('i').textContent = i < step ? '✓' : i + 1; });
     box.querySelectorAll('.ast').forEach(el => el.hidden = +el.dataset.s !== step);
     $a('#a_prev').style.visibility = step ? 'visible' : 'hidden';
-    $a('#a_next').textContent = step === 2 ? '送出申請' : '下一步';
+    $a('#a_next').textContent = step === 2 ? (opt.submitLabel || '送出申請') : '下一步';
     if (step === 1) sim();
     if (step === 2) {
       const v = val();
@@ -246,7 +263,7 @@ function applyForm(box, opt) {
     if (Object.keys(all).length) { $a('#a_err').textContent = '前面的步驟還有欄位需要修正'; return; }
     const btn = $a('#a_next'); btn.disabled = true; btn.textContent = '送出中…';
     try { await opt.save(v, true); opt.done && opt.done(v); }
-    catch (x) { $a('#a_err').textContent = x.message; btn.disabled = false; btn.textContent = '送出申請'; }
+    catch (x) { $a('#a_err').textContent = x.message; btn.disabled = false; btn.textContent = opt.submitLabel || '送出申請'; }
   };
   draw();
 }

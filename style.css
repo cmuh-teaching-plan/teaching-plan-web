@@ -60,6 +60,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:#fff7ef}
 .dlg .box{background:#fff;border-radius:var(--r-md);box-shadow:var(--e3);padding:26px;width:100%;max-width:560px}
 .dlg .box.wide{max-width:860px}
 .dlg h3{margin:0 0 4px;font-size:20px}
+.acts{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:16px}
 .dlg .acts{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
 .toast{position:fixed;right:20px;bottom:20px;background:var(--on);color:#fff;padding:12px 18px;border-radius:12px;box-shadow:var(--e3);z-index:300;font-size:14px;max-width:360px}
 .empty{padding:40px;text-align:center;color:var(--onv)}
