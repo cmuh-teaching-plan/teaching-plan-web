@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>教學改進計畫｜委員審查</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="theme.css">
+<style>
+.rvtop{background:#1B3550;color:#fff;padding:12px 24px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}
+.rvtop b{font-size:17px}.rvtop small{display:block;font-size:12px;color:#BCCCDC}
+.chip{border-radius:999px;padding:4px 12px;font-size:13px;font-weight:700}
+.rvgrid{display:grid;grid-template-columns:280px minmax(0,1fr) 400px;gap:16px;padding:16px;align-items:start}
+@media (max-width:1100px){.rvgrid{grid-template-columns:1fr}}
+.pane{background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.pane>h2{margin:0;padding:12px 16px;font-size:15px;display:flex;align-items:center;gap:8px}
+.pane>h2 .n{width:22px;height:22px;border-radius:50%;background:#1B3550;color:#fff;display:grid;place-items:center;font-size:12px}
+.it{display:block;width:100%;text-align:left;padding:12px 16px;border:0;border-top:1px solid #EEF2F6;background:#fff;font:inherit;color:var(--on);cursor:pointer}
+.it.sel{background:#FFF8F0;box-shadow:inset 4px 0 0 var(--now)}
+.it b{display:block;font-size:14px;line-height:1.5;margin-top:4px}.it small{font-size:12px;color:var(--onv)}
+.viewer{background:#52606D;min-height:640px;display:flex;align-items:center;justify-content:center;color:#fff}
+.viewer iframe{width:100%;height:78vh;min-height:640px;border:0;background:#fff}
+.crit{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.sc{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px;margin-top:8px}
+.sc button{height:40px;border-radius:8px;font:inherit;font-size:14px;font-weight:700;cursor:pointer;border:1px solid transparent}
+.t1{background:#FBE3E1;color:#9B2C2C}.t2{background:#EEF2F6;color:#334E68}.t3{background:#E6F0FA;color:#1F4E79}.t4{background:#E3F1EC;color:#1E5E4B}
+.sc button.on.t1{background:#C0392B;color:#fff}.sc button.on.t2{background:#52606D;color:#fff}.sc button.on.t3{background:#1F6FB0;color:#fff}.sc button.on.t4{background:#287A62;color:#fff}
+.tot{background:#1B3550;color:#fff;border-radius:12px;padding:12px 14px}
+.tot b{font-size:30px}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:#334E68}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;vertical-align:-1px;margin-right:3px}
+</style>
+</head><body>
+<header class="rvtop" id="top"><div><b>教學改進計畫｜委員審查</b><small>中國醫藥大學附設醫院 教學部</small></div></header>
+<main id="main"><div class="main"><div class="loading">載入中…</div></div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="common.js"></script>
+<script>
+const T = new URLSearchParams(location.search).get('t') || '';
+const BANDS = [[90, '極力推薦', '#7FD1B9'], [80, '推薦', '#7FD1B9'], [75, '考慮推薦', '#FFD08A'], [70, '不推薦', '#F5A3A3'], [0, '極度不推薦', '#F5A3A3']];
+const tone = n => n <= 3 ? 't1' : n <= 5 ? 't2' : n <= 7 ? 't3' : 't4';
+let H = null, CUR = null, TAB = 'todo', SEL = null, saveTmr = null;
+const roundName = k => k === 'in' ? '院內委員審查' : '院外委員審查';
+async function home() {
+  const { data, error } = await sb.rpc('rv_home', { p_token: T });
+  if (error || !data) { $('#main').innerHTML = `<div class="main"><div class="card"><h2 style="margin:0 0 8px">無法開啟</h2><p style="margin:0">${esc(error ? errText(error) : '連結不正確')}</p></div></div>`; return; }
+  H = data;
+  $('#top').innerHTML = `<div><b>${esc(H.year || '')} 年度教學改進計畫｜${roundName(H.kind)}</b><small>${H.deadline ? `審查期限 ${md(H.deadline)}・` : ''}滿分 100</small></div>
+    <span class="chip" style="background:#FFF3E6;color:#8A4100" id="cnt"></span><span style="flex:1"></span><span style="font-size:13px;color:#D9E2EC">委員：${esc(H.name)}</span>`;
+  H.agreed ? work() : entry();
+}
+function itemsHtml() {
+  return `<div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;text-align:center">${H.items.map(([k, n, w]) => `<div style="border:1px solid var(--line);border-radius:12px;padding:10px 6px"><b style="display:block;font-size:22px;color:#1F4E79">${w}</b><span style="font-size:13px">${esc(n)}</span></div>`).join('')}</div>`;
+}
+function entry() {
+  const L = H.list;
+  $('#main').innerHTML = `<div class="main" style="max-width:880px">
+    <h1 style="margin:0 0 6px;font-size:26px">${esc(H.name)} 委員您好，感謝您協助審查</h1>
+    <p class="muted" style="margin:0 0 16px">本連結為您專屬，請勿轉傳。開始前請先閱讀下列說明並完成利益迴避聲明。</p>
+    <div class="stiles" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="stile"><b>${L.length} 件</b><span>分派給您</span></div><div class="stile"><b style="color:#C25E00">${H.deadline ? md(H.deadline) : '—'}</b><span>審查期限（期限前送出後仍可修改）</span></div><div class="stile"><b>可分次完成</b><span>每點一個分數就自動儲存</span></div></div>
+    <div class="card" style="margin-top:16px"><h2 style="margin:0 0 10px;font-size:17px">評分方式（作業要點附件二，滿分 100）</h2>${itemsHtml()}
+      <p style="margin:12px 0 8px">每項點選 1–10 分，系統依配分換算（例如「內容」給 7 分＝28／40）並即時加總。</p>
+      <div class="legend"><span><i class="t1"></i>1–3 不符要求</span><span><i class="t2"></i>4–5 需加強</span><span><i class="t3"></i>6–7 尚可</span><span><i class="t4"></i>8–10 值得推薦</span></div>
+      <p class="hint" style="margin:10px 0 0">總分參考：90 以上極力推薦・80–89 推薦・75–79 考慮推薦・70–74 不推薦・未達 70 極度不推薦。計畫書不顯示主持人姓名，委員彼此也看不到對方的分數。</p></div>
+    <div class="card" style="margin-top:16px"><h2 style="margin:0 0 10px;font-size:17px">利益迴避與保密聲明</h2>
+      <p style="margin:0 0 10px">若您與下列任一件計畫有利益關係（例如為申請團隊成員、與主持人有親屬或直屬關係、近三年曾共同執行計畫），請勾選「迴避」，教學部會改請其他委員審查。</p>
+      <ul class="files">${L.map(x => `<li><span class="fm">${esc(x.no)}</span><span class="fn">${esc(x.title)}</span><span class="fm">${esc(x.unit || '')}</span><label class="fa chk"><input type="checkbox" data-av="${x.id}" ${x.avoid ? 'checked' : ''}><span>迴避</span></label></li>`).join('')}</ul>
+      <label class="chk" style="margin-top:12px"><input type="checkbox" id="agree"><span>本人已確認上列利益迴避情形，並同意審查內容與計畫書僅供本次審查使用，不下載轉傳、不對外揭露。</span></label>
+      <div class="row" style="margin-top:12px"><button class="btn" id="go" disabled>勾選聲明後即可開始</button><span class="err" id="ge" role="alert"></span></div></div></div>`;
+  $('#agree').onchange = () => { $('#go').disabled = !$('#agree').checked; $('#go').textContent = $('#agree').checked ? '開始審查 →' : '勾選聲明後即可開始'; };
+  $('#go').onclick = async () => {
+    const av = [...document.querySelectorAll('[data-av]:checked')].map(c => +c.dataset.av);
+    const { error } = await sb.rpc('rv_agree', { p_token: T, p_avoid: av });
+    if (error) { $('#ge').textContent = errText(error); return; }
+    home();
+  };
+}
+function counts() { const L = H.list.filter(x => !x.avoid); $('#cnt').textContent = `已送出 ${L.filter(x => x.submitted).length} / ${L.length} 件`; }
+async function work() {
+  const L = H.list.filter(x => !x.avoid);
+  counts();
+  if (!L.length) { $('#main').innerHTML = '<div class="main"><div class="card">目前沒有需要您審查的計畫。</div></div>'; return; }
+  if (!SEL || !L.find(x => x.id === SEL)) SEL = (L.find(x => !x.submitted) || L[0]).id;
+  $('#main').innerHTML = `<div class="rvgrid">
+    <section class="pane"><h2 style="background:#E6F0FA"><span class="n">1</span>分派給您的計畫</h2>
+      <div role="tablist" style="display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #E4E9EE"><button class="it" role="tab" data-tab="todo" style="text-align:center;border-top:0;${TAB === 'todo' ? 'border-bottom:3px solid var(--now);font-weight:700' : ''}">待評分 ${L.filter(x => !x.submitted).length}</button><button class="it" role="tab" data-tab="done" style="text-align:center;border-top:0;${TAB === 'done' ? 'border-bottom:3px solid var(--now);font-weight:700' : ''}">已送出 ${L.filter(x => x.submitted).length}</button></div>
+      <div id="lst">${L.filter(x => TAB === 'todo' ? !x.submitted : x.submitted).map(x => `<button class="it ${x.id === SEL ? 'sel' : ''}" data-it="${x.id}"><small>${esc(x.no)}・<span class="pill ${x.submitted ? 'ok' : x.started ? 'warn' : 'mute'}">${x.submitted ? '已送出' : x.started ? '評分中' : '未評'}</span></small><b>${esc(x.title)}</b><small>${esc(x.unit || '')}</small></button>`).join('') || '<p class="muted" style="padding:12px 16px;margin:0">沒有項目</p>'}</div>
+      ${H.list.some(x => x.avoid) ? `<p class="hint" style="padding:8px 16px;margin:0">您已迴避 ${H.list.filter(x => x.avoid).length} 件</p>` : ''}</section>
+    <section class="pane"><h2 style="background:#E6F0FA"><span class="n">2</span>計畫書<span id="fbar" style="margin-left:auto;font-weight:500;font-size:13px"></span></h2><div class="viewer" id="viewer">載入中…</div></section>
+    <section class="pane"><h2 style="background:#FF8000;color:#1B1B1B"><span class="n" style="background:#1B1B1B">3</span>評分區<span style="font-weight:500;font-size:12px">・點選分數即自動儲存</span></h2><div id="score" style="padding:12px 16px"></div></section></div>`;
+  document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { TAB = b.dataset.tab; work(); });
+  document.querySelectorAll('[data-it]').forEach(b => b.onclick = () => { SEL = +b.dataset.it; work(); });
+  const { data, error } = await sb.rpc('rv_get', { p_token: T, p_assign: SEL });
+  if (error) { $('#score').innerHTML = `<p class="err">${esc(errText(error))}</p>`; return; }
+  CUR = data; CUR.scores = CUR.scores || {};
+  drawScore(); viewFile();
+}
+async function fileUrl(id, download) {
+  const { data, error } = await sb.functions.invoke('review-file', { body: { token: T, assign: CUR.id, file: id, download } });
+  if (error || !data || !data.url) throw new Error((data && data.error) || '無法開啟計畫書');
+  return data.url;
+}
+async function viewFile() {
+  const f = CUR.files[0];
+  if (!f) { $('#viewer').textContent = '尚無計畫書檔案'; return; }
+  $('#fbar').innerHTML = `${esc(f.name)}・${fileSize(f.size)}　<button class="linkbtn" id="dl" style="color:#1F4E79">下載</button>`;
+  $('#dl').onclick = async () => { try { location.href = await fileUrl(f.id, true); } catch (x) { toast(x.message); } };
+  try {
+    const url = await fileUrl(f.id, false);
+    $('#viewer').innerHTML = /\.pdf$/i.test(f.name) ? `<iframe title="計畫書" src="${esc(url)}"></iframe>` : `<div style="padding:24px;text-align:center">Word 檔無法在頁面中預覽<br><a class="btn" style="margin-top:12px" href="${esc(url)}">下載計畫書</a></div>`;
+  } catch (x) { $('#viewer').textContent = x.message; }
+}
+function total() { let t = 0, n = 0; H.items.forEach(([k, , w]) => { const v = CUR.scores[k]; if (v) { t += v * w / 10; n++; } }); return { t, n }; }
+function drawScore() {
+  const ro = !H.open;
+  const { t, n } = total(), band = n < 5 ? [0, `尚有 ${5 - n} 項未評`, '#BCCCDC'] : BANDS.find(b => t >= b[0]);
+  $('#score').innerHTML = `
+    <div style="background:#F5F8FB;border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:10px"><b style="color:#8A4100">${CUR.submitted_at ? '已送出' : '評分中'}</b>　${esc(CUR.title)}</div>
+    ${ro ? '<div class="banner warn" style="margin:0 0 10px">審查期限已過，只能檢視；如需修改請洽教學部。</div>' : ''}
+    <div class="legend" style="margin-bottom:8px"><span><i class="t1"></i>1–3 不符要求</span><span><i class="t2"></i>4–5 需加強</span><span><i class="t3"></i>6–7 尚可</span><span><i class="t4"></i>8–10 值得推薦</span></div>
+    ${H.items.map(([k, nm, w]) => { const v = CUR.scores[k]; return `<div class="crit" style="margin-bottom:8px"><div class="row" style="justify-content:space-between"><b>${esc(nm)}</b><span class="pill">配分 ${w}</span></div>
+      <div class="sc" role="radiogroup" aria-label="${esc(nm)}">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(i => `<button type="button" role="radio" aria-checked="${v === i}" class="${tone(i)} ${v === i ? 'on' : ''}" data-k="${k}" data-v="${i}" ${ro ? 'disabled' : ''}>${i}</button>`).join('')}</div>
+      <div style="font-size:12px;margin-top:6px;font-weight:700;color:${v ? '#1F4E79' : '#C25E00'}">${v ? `給 ${v} 分 → 得 ${(v * w / 10).toFixed(1)}／${w}` : '尚未評分'}</div></div>`; }).join('')}
+    <div class="tot"><div class="row" style="align-items:baseline"><span style="font-size:13px;color:#BCCCDC">本件總分</span><b>${t.toFixed(1)}</b><span style="font-size:13px;color:#BCCCDC">/ 100</span><span style="margin-left:auto;background:${band[2]};color:#1B1B1B;border-radius:999px;padding:3px 12px;font-size:13px;font-weight:700">${band[1]}</span></div>
+      <div style="font-size:12px;color:#BCCCDC;margin-top:6px">90 以上極力推薦・80–89 推薦・75–79 考慮推薦・70–74 不推薦・未達 70 極度不推薦</div></div>
+    ${CUR.inner && CUR.inner.length ? `<div class="card" style="box-shadow:none;border:1px solid var(--line);margin-top:10px;padding:10px 12px"><b>院內審查意見</b>（教學部提供參考）${CUR.inner.map(x => `<div class="hint" style="margin-top:4px">${x.total != null ? `${x.total} 分・` : ''}${esc(x.comment || '')}</div>`).join('')}</div>` : ''}
+    <label for="c1" style="margin-top:12px">給申請人的審查意見 <span style="color:#C0392B">*</span></label><textarea id="c1" rows="4" placeholder="具體優點與修正建議，會轉知申請人" ${ro ? 'disabled' : ''}>${esc(CUR.comment_pi || '')}</textarea>
+    <label for="c2">僅給教學部的備註（選填）</label><textarea id="c2" rows="2" placeholder="例如經費項目疑義、利益衝突說明" ${ro ? 'disabled' : ''}>${esc(CUR.comment_staff || '')}</textarea>
+    <div class="err" id="se" role="alert"></div>
+    ${ro ? '' : `<button class="btn" id="sub" style="width:100%;height:48px;margin-top:8px" ${n < 5 ? 'disabled' : ''}>${n < 5 ? '完成 5 項評分後可送出' : CUR.submitted_at ? '更新已送出的評分' : '送出本件評分'}</button>
+    <p class="hint" style="margin:6px 0 0">送出後${H.deadline ? ` ${md(H.deadline)} 前` : ''}仍可修改；5 項都要評分並填寫審查意見才能送出。<span id="sv"></span></p>`}`;
+  if (ro) return;
+  document.querySelectorAll('.sc button').forEach(b => b.onclick = () => { CUR.scores[b.dataset.k] = +b.dataset.v; drawScore(); save(false); });
+  ['c1', 'c2'].forEach(id => $('#' + id).oninput = () => { clearTimeout(saveTmr); saveTmr = setTimeout(() => save(false), 1000); });
+  $('#sub').onclick = () => save(true);
+}
+async function save(submit) {
+  const p = { scores: CUR.scores, comment_pi: $('#c1').value, comment_staff: $('#c2').value };
+  CUR.comment_pi = p.comment_pi; CUR.comment_staff = p.comment_staff;
+  const { data, error } = await sb.rpc('rv_save', { p_token: T, p_assign: CUR.id, p, p_submit: submit });
+  if (error) { $('#se').textContent = errText(error); return; }
+  $('#se').textContent = '';
+  const it = H.list.find(x => x.id === CUR.id); it.started = true;
+  if (submit) { CUR.submitted_at = new Date().toISOString(); it.submitted = true; toast('已送出本件評分，謝謝您'); const nx = H.list.find(x => !x.avoid && !x.submitted); if (nx) SEL = nx.id; work(); return; }
+  if ($('#sv')) $('#sv').textContent = '　已自動儲存 ' + new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+}
+if (!/^[0-9a-f]{48}$/.test(T)) $('#main').innerHTML = '<div class="main"><div class="card"><h2 style="margin:0 0 8px">連結不完整</h2><p style="margin:0">請使用教學部寄給您的完整專屬連結。</p></div></div>';
+else home();
+</script></body></html>

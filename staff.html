@@ -30,6 +30,7 @@ td.bad{color:var(--red);font-weight:700}
     <button role="tab" data-t="proj" aria-selected="false">計畫總覽</button>
     <button role="tab" data-t="fin" aria-selected="false">經費管理</button>
     <button role="tab" data-t="apps" aria-selected="false">申請案 <span class="badge" id="appBadge" hidden></span></button>
+    <button role="tab" data-t="rev" aria-selected="false">審查分派與進度</button>
     <button role="tab" data-t="score" aria-selected="false">審查分數</button>
     <button role="tab" data-t="pub" aria-selected="false">投稿追蹤</button>
     <button role="tab" data-t="roster" aria-selected="false">主持人名冊</button>
@@ -40,6 +41,7 @@ td.bad{color:var(--red);font-weight:700}
   <section id="v-proj" hidden></section>
   <section id="v-fin" hidden></section>
   <section id="v-apps" hidden></section>
+  <section id="v-rev" hidden></section>
   <section id="v-score" hidden></section>
   <section id="v-pub" hidden></section>
   <section id="v-roster" hidden></section>
@@ -56,7 +58,7 @@ const isAdmin = () => ME.role === 'sysadmin';
 const canManage = () => ME.role === 'sysadmin' || ME.role === 'officer';
 
 /* ---------- 分頁切換 ---------- */
-const LOADERS = { dash: loadDash, proj: loadProj, fin: loadFin, apps: loadApps, score: loadScore, pub: loadPub, roster: loadRoster, staff: loadStaff, audit: loadAudit };
+const LOADERS = { dash: loadDash, proj: loadProj, fin: loadFin, apps: loadApps, rev: loadRev, score: loadScore, pub: loadPub, roster: loadRoster, staff: loadStaff, audit: loadAudit };
 function show(t) {
   $$('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === t)));
   Object.keys(LOADERS).forEach(k => $('#v-' + k).hidden = k !== t);
@@ -1056,6 +1058,143 @@ async function appDlg(a) {
   };
   $('#adf', d).onsubmit = e => { e.preventDefault(); go(true); };
   $('#adNo', d).onclick = () => go(false);
+}
+
+
+/* ---------- 審查分派與進度（院內 2 位 → 院外 3 位） ---------- */
+let RV = { list: [], revs: [], cfg: {} };
+const RV_LIM = { in: 2, out: 3 };
+function rvVerdict(out) {
+  const s = out.filter(x => x.submitted_at && x.total != null).map(x => +x.total);
+  const low = s.some(v => v < 70);
+  if (low) return ['需您決定', 'bad', '院外有委員低於 70：可增聘委員或由主管議決'];
+  if (out.length >= 3 && s.length === out.length) {
+    const avg = s.reduce((a, b) => a + b, 0) / s.length, pass = s.filter(v => v >= 75).length, ok = avg >= 75 && pass >= Math.ceil(s.length / 2 + 0.01);
+    return [ok ? '建議通過' : '建議不通過', ok ? 'ok' : 'bad', `院外平均 ${avg.toFixed(1)}，合格 ${pass}／${s.length} 位`];
+  }
+  return ['審查中', 'mute', `院外已送 ${s.length}／${Math.max(3, out.length)}`];
+}
+async function loadRev() {
+  const v = $('#v-rev'); v.innerHTML = '<div class="loading">載入中…</div>';
+  const [p, r, c] = await Promise.all([sb.rpc('review_progress'), sb.rpc('list_reviewers'), sb.rpc('review_cfg')]);
+  if (p.error || r.error) { v.innerHTML = `<div class="empty">${esc(errText(p.error || r.error))}</div>`; return; }
+  RV = { list: p.data || [], revs: r.data || [], cfg: c.data || {} };
+  const cfg = RV.cfg, today = new Date().toISOString().slice(0, 10);
+  const rows = RV.list.map(a => {
+    const act = a.assign.filter(x => !x.avoid), inn = act.filter(x => x.kind === 'in'), out = act.filter(x => x.kind === 'out');
+    return { a, inn, out, verdict: rvVerdict(out) };
+  });
+  const cnt = k => rows.filter(x => x.verdict[0] === k).length;
+  const cell = (x, kind) => x ? `<button class="rvc ${kind}" data-as="${x.id}" title="點選查看或移除"><small>${esc(x.name)}</small><b>${x.submitted_at ? x.total + ' 分' : x.opened_at ? '評分中' : '未開啟'}</b></button>`
+    : `<button class="rvc add" data-add="${kind}">＋ 分派</button>`;
+  const avg = xs => { const s = xs.filter(x => x.submitted_at && x.total != null).map(x => +x.total); return s.length ? (s.reduce((a, b) => a + b, 0) / s.length).toFixed(1) : '—'; };
+  const share = !!cfg.share_inner;
+  v.innerHTML = `
+    <div class="row" style="justify-content:space-between;margin-bottom:10px"><div>
+      <span class="pill">① 行政審查通過 ${rows.length} 件</span> <span class="pill">② 院內審查 ${cfg.in_from ? md(cfg.in_from) + '–' + md(cfg.in_to) : '未設定期間'}</span> <span class="pill">③ 院外審查 ${cfg.out_from ? md(cfg.out_from) + '–' + md(cfg.out_to) : '未設定期間'}</span></div>
+      ${canManage() ? '<button class="btn small ghost" id="rvCfg">設定審查期間</button>' : ''}</div>
+    <div class="stiles">${[['審查中', ''], ['建議通過', ''], ['建議不通過', ''], ['需您決定', 'orange']].map(([k, c]) => `<div class="stile ${c}"><b>${cnt(k)}</b><span>${k}</span></div>`).join('')}</div>
+    <div class="banner info" style="margin:12px 0"><b>通過條件（附件二）只看院外</b>：院外委員平均 75 分以上，且過半數委員給 75 分以上。任一位低於 70 分，可增聘委員或由主管議決。<b>院內分數僅供教學部參考</b>。</div>
+    <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">
+    <div style="flex:999 1 760px;min-width:0"><div class="tw"><table class="rvt"><thead>
+      <tr><th rowspan="2">申請案</th><th colspan="3" style="background:#F1ECFA;color:#5B3E8F;text-align:center">院內審查（僅供參考）</th><th colspan="4" style="background:#E6F0FA;color:#1F4E79;text-align:center">院外審查（決定通過與否）</th><th rowspan="2">結果</th></tr>
+      <tr><th>委員 1</th><th>委員 2</th><th>平均</th><th>委員 1</th><th>委員 2</th><th>委員 3</th><th>平均</th></tr></thead><tbody>
+      ${rows.map(({ a, inn, out, verdict }) => `<tr data-app="${a.id}"><td><span class="muted">#${a.id}・${esc(a.unit || '')}・${esc(a.name)}</span><br><b>${esc(a.title)}</b></td>
+        ${[0, 1].map(i => `<td>${cell(inn[i], 'in')}</td>`).join('')}<td><b style="color:#5B3E8F">${avg(inn)}</b></td>
+        ${[0, 1, 2].map(i => `<td>${cell(out[i], 'out')}</td>`).join('')}${out.length > 3 ? '' : ''}<td><b>${avg(out)}</b>${out.length > 3 ? `<br><span class="muted">含增聘 ${out.length - 3} 位</span>` : ''}</td>
+        <td><span class="pill ${verdict[1]}">${verdict[0]}</span><br><span class="muted">${verdict[2]}</span>${verdict[0] === '需您決定' && canManage() ? `<br><button class="linkbtn" data-extra="${a.id}">增聘院外委員</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">還沒有通過行政審查的申請案</td></tr>'}
+      </tbody></table></div><p class="hint">點分數格可看評分明細與審查意見；尚未送出的委員可以移除。結果欄是依附件二自動判斷的「建議」，正式核定請到「申請案」按核定。</p></div>
+    <aside style="flex:1 1 300px;display:flex;flex-direction:column;gap:12px">
+      <div class="card" style="padding:14px 16px"><b>院內審查結果給院外委員看</b><p class="hint" style="margin:4px 0 8px">預設關閉，只有教學部看得到。開啟後院外委員評分時會看到院內審查意見。</p>
+        <label class="chk"><input type="checkbox" id="shIn" ${share ? 'checked' : ''} ${canManage() ? '' : 'disabled'}><span>給院外委員看院內意見</span></label>
+        <label class="chk"><input type="checkbox" id="shSc" ${cfg.share_scores ? 'checked' : ''} ${canManage() && share ? '' : 'disabled'}><span>連院內分數一起給</span></label></div>
+      <div class="card" style="padding:0;overflow:hidden">${['in', 'out'].map(k => `<div style="padding:10px 16px;background:${k === 'in' ? '#F1ECFA' : '#E6F0FA'};font-weight:700">${k === 'in' ? '院內' : '院外'}委員 ${RV.revs.filter(x => x.kind === k && x.active).length} 位</div>
+        ${RV.revs.filter(x => x.kind === k).map(x => `<div style="padding:10px 16px;border-top:1px solid var(--line)"><div class="row" style="justify-content:space-between"><b>${esc(x.name)}${x.active ? '' : '（停用）'}</b><span class="muted">已送 ${x.sent}／${x.n}</span></div>
+          <div class="muted" style="font-size:12px">${esc(x.org || '')}${x.agreed_at ? '・已完成聲明' : x.has_link ? '・連結已產生' : '・尚未產生連結'}${x.last_seen ? '・最近開啟 ' + when(x.last_seen) : ''}</div>
+          ${canManage() ? `<div class="row" style="gap:12px;margin-top:4px"><button class="linkbtn" data-link="${x.id}">${x.has_link ? '重新產生連結' : '產生專屬連結'}</button><button class="linkbtn" data-edit="${x.id}">編輯</button></div>` : ''}</div>`).join('') || '<p class="muted" style="padding:10px 16px;margin:0">尚無</p>'}`).join('')}
+        ${canManage() ? '<div style="padding:12px 16px;border-top:1px solid var(--line)"><button class="btn small ghost" id="rvAdd" style="width:100%">＋ 新增委員</button></div>' : ''}</div>
+    </aside></div>`;
+  if (!canManage()) return;
+  $('#rvCfg').onclick = rvCfgDlg;
+  $('#rvAdd').onclick = () => reviewerDlg({});
+  const saveShare = async () => { const p = Object.assign({}, RV.cfg, { share_inner: $('#shIn').checked, share_scores: $('#shIn').checked && $('#shSc').checked }); const { error } = await sb.rpc('set_review_cfg', { p }); if (error) return toast(errText(error)); toast('已更新'); loadRev(); };
+  $('#shIn').onchange = saveShare; $('#shSc').onchange = saveShare;
+  v.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => reviewerDlg(RV.revs.find(x => x.id === b.dataset.edit)));
+  v.querySelectorAll('[data-link]').forEach(b => b.onclick = async () => {
+    const r = RV.revs.find(x => x.id === b.dataset.link);
+    if (r.has_link && !confirm('重新產生後，舊連結會失效。要重新產生嗎？')) return;
+    const { data, error } = await sb.rpc('reviewer_link', { p_id: r.id });
+    if (error) return toast(errText(error));
+    const url = new URL('review.html?t=' + data, location.href).href;
+    const d = openDialog(`<h3>${esc(r.name)} 委員的專屬連結</h3><p class="hint">只會顯示這一次，請複製後寄給委員（請勿公開）。委員點開後先做利益迴避聲明，再開始評分。</p>
+      <div class="row"><input id="lk" value="${esc(url)}" readonly style="flex:1;min-width:0" aria-label="專屬連結"><button class="btn small" id="cp">複製</button></div>
+      <div class="acts"><button class="btn" id="ok">完成</button></div>`);
+    $('#cp', d).onclick = async () => { try { await navigator.clipboard.writeText(url); toast('已複製'); } catch { $('#lk', d).select(); } };
+    $('#ok', d).onclick = () => { d.close(); loadRev(); };
+  });
+  v.querySelectorAll('[data-add]').forEach(b => b.onclick = () => assignDlg(+b.closest('[data-app]').dataset.app, b.dataset.add, false));
+  v.querySelectorAll('[data-extra]').forEach(b => b.onclick = () => assignDlg(+b.dataset.extra, 'out', true));
+  v.querySelectorAll('[data-as]').forEach(b => b.onclick = () => {
+    const a = RV.list.find(x => x.id === +b.closest('[data-app]').dataset.app), x = a.assign.find(y => y.id === +b.dataset.as);
+    const items = [['topic', '主題與目標', 10], ['content', '內容', 40], ['importance', '重要性', 20], ['innovation', '改進與創新', 20], ['budget', '經費', 10]];
+    const d = openDialog(`<p class="muted" style="margin:0">#${a.id} ${esc(a.title)}</p><h3>${esc(x.name)}（${x.kind === 'in' ? '院內' : '院外'}）</h3>
+      ${x.submitted_at ? `<p>已送出 ${when(x.submitted_at)}・總分 <b>${x.total}</b></p>` : `<p class="muted">${x.opened_at ? '評分中（尚未送出）' : '尚未開啟'}</p>`}
+      <table><tbody>${items.map(([k, n, w]) => `<tr><td>${n}（配分 ${w}）</td><td>${x.scores[k] ? `${x.scores[k]} 分 → ${(x.scores[k] * w / 10).toFixed(1)}` : '—'}</td></tr>`).join('')}</tbody></table>
+      <h4 class="sec-h">給申請人的意見</h4><p style="white-space:pre-line">${esc(x.comment_pi || '（未填）')}</p>
+      <h4 class="sec-h">只給教學部的備註</h4><p style="white-space:pre-line">${esc(x.comment_staff || '（未填）')}</p>
+      <div class="acts">${!x.submitted_at ? '<button class="btn danger" id="rm">移除這位委員</button>' : ''}<button class="btn" id="cl">關閉</button></div>`);
+    $('#cl', d).onclick = d.close;
+    if ($('#rm', d)) $('#rm', d).onclick = async () => { if (!confirm('移除後，這位委員就看不到這件了。確定嗎？')) return; const { error } = await sb.rpc('unassign_reviewer', { p_id: x.id }); if (error) return toast(errText(error)); d.close(); toast('已移除'); loadRev(); };
+  });
+}
+function assignDlg(appId, kind, extra) {
+  const a = RV.list.find(x => x.id === appId), used = a.assign.map(x => x.reviewer_id);
+  const opts = RV.revs.filter(x => x.kind === kind && x.active && !used.includes(x.id));
+  const d = openDialog(`<h3>${extra ? '增聘院外委員' : `分派${kind === 'in' ? '院內' : '院外'}委員`}</h3><p class="muted">#${a.id} ${esc(a.title)}</p>
+    ${opts.length ? `<label for="rvSel">委員</label><select id="rvSel">${opts.map(x => `<option value="${x.id}">${esc(x.name)}${x.org ? '（' + esc(x.org) + '）' : ''}・已分派 ${x.n} 件</option>`).join('')}</select>`
+      : `<p>沒有可分派的${kind === 'in' ? '院內' : '院外'}委員，請先到右側「新增委員」。</p>`}
+    <div class="err" id="aE" role="alert"></div><div class="acts"><button class="btn ghost" id="ax">取消</button>${opts.length ? '<button class="btn" id="aok">分派</button>' : ''}</div>`);
+  $('#ax', d).onclick = d.close;
+  if (!opts.length) return;
+  $('#aok', d).onclick = async () => {
+    const { error } = await sb.rpc(extra ? 'assign_extra' : 'assign_reviewer', { p_app: appId, p_reviewer: $('#rvSel', d).value });
+    if (error) { $('#aE', d).textContent = errText(error); return; }
+    d.close(); toast('已分派。委員用自己的專屬連結就會看到這件'); loadRev();
+  };
+}
+function reviewerDlg(r) {
+  const d = openDialog(`<h3>${r.id ? '編輯委員' : '新增委員'}</h3><form id="rf" novalidate>
+    <div class="radios" role="radiogroup" aria-label="院內或院外">${[['in', '院內委員'], ['out', '院外委員']].map(([k, t]) => `<label><input type="radio" name="rk" value="${k}" ${(r.kind || 'out') === k ? 'checked' : ''}>${t}</label>`).join('')}</div>
+    <label for="rn">姓名</label><input id="rn" value="${esc(r.name || '')}">
+    <label for="ro">服務機構／單位</label><input id="ro" value="${esc(r.org || '')}">
+    <label for="rm">信箱（寄邀請與提醒用）</label><input id="rm" type="email" value="${esc(r.mail || '')}">
+    ${r.id ? `<label class="chk"><input type="checkbox" id="ra" ${r.active ? 'checked' : ''}><span>啟用（停用後連結立即失效）</span></label>` : ''}
+    <div class="err" id="rE" role="alert"></div><div class="acts"><button type="button" class="btn ghost" id="rx">取消</button><button class="btn">儲存</button></div></form>`);
+  $('#rx', d).onclick = d.close;
+  $('#rf', d).onsubmit = async e => {
+    e.preventDefault();
+    const p = { id: r.id || '', kind: d.querySelector('input[name=rk]:checked').value, name: $('#rn', d).value, org: $('#ro', d).value, mail: $('#rm', d).value };
+    if (r.id) p.active = $('#ra', d).checked;
+    const { error } = await sb.rpc('save_reviewer', { p });
+    if (error) { $('#rE', d).textContent = errText(error); return; }
+    d.close(); toast('已儲存'); loadRev();
+  };
+}
+function rvCfgDlg() {
+  const c = RV.cfg;
+  const d = openDialog(`<h3>設定審查期間</h3><form id="rcf" novalidate>
+    <div class="row"><div style="flex:1"><label for="i1">院內審查開始</label><input id="i1" type="date" value="${esc(c.in_from || '')}"></div><div style="flex:1"><label for="i2">院內審查截止</label><input id="i2" type="date" value="${esc(c.in_to || '')}"></div></div>
+    <div class="row"><div style="flex:1"><label for="o1">院外審查開始</label><input id="o1" type="date" value="${esc(c.out_from || '')}"></div><div style="flex:1"><label for="o2">院外審查截止</label><input id="o2" type="date" value="${esc(c.out_to || '')}"></div></div>
+    <p class="hint">截止日過後，委員就不能再修改評分（只能檢視）。</p>
+    <div class="err" id="rcE" role="alert"></div><div class="acts"><button type="button" class="btn ghost" id="rcx">取消</button><button class="btn">儲存</button></div></form>`);
+  $('#rcx', d).onclick = d.close;
+  $('#rcf', d).onsubmit = async e => {
+    e.preventDefault();
+    const p = Object.assign({}, c, { in_from: $('#i1', d).value, in_to: $('#i2', d).value, out_from: $('#o1', d).value, out_to: $('#o2', d).value });
+    const { error } = await sb.rpc('set_review_cfg', { p });
+    if (error) { $('#rcE', d).textContent = errText(error); return; }
+    d.close(); toast('審查期間已儲存'); loadRev();
+  };
 }
 
 /* ---------- 計畫流程：報告收件、展延審查、結案、留言 ---------- */
