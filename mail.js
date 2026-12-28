@@ -208,13 +208,16 @@ function drawMailEditor() {
   if (MAIL.tab === 'prev') {
     const d = MAIL.draft || t;
     pane.innerHTML = '<div class="loading">產生預覽…</div>';
-    mailPreview(pane, d.subject, d.body, null, d.attachments);
+    mailPreview(pane, d.subject, d.body, null, d.attachments, t.key);
     return;
   }
   const src = MAIL.draft || t; MAIL.draft = null;
   const wrap = document.createElement('div'); pane.appendChild(wrap);
   ED = mailEditor(wrap, { subject: src.subject, body: src.body, attachments: src.attachments, fields, prefix: 'tpl/' + t.key,
     onChange: () => { MAIL.dirty = true; drawChecks(); }, onReady: () => drawChecks() });
+  const hint = document.createElement('p'); hint.className = 'hint'; hint.style.margin = '8px 0';
+  hint.textContent = '這裡編輯的是「內文」。信件上方的狀態標籤與標題、資訊卡、按鈕和「接下來的流程」由系統依這封信的類型自動套用，按「預覽」可看到完整樣子。';
+  pane.appendChild(hint);
   const chk = document.createElement('div'); chk.className = 'mchk'; pane.appendChild(chk);
   const drawChecks = () => { chk.innerHTML = '<b>寄出前檢查</b>' + mailChecks(ED.get(), fields).map(([ok, s]) => `<div class="${ok ? 'okc' : 'noc'}">${ok ? '✓' : '！'} ${esc(s)}</div>`).join(''); };
   const acts = document.createElement('div'); acts.className = 'acts'; pane.appendChild(acts);
@@ -247,8 +250,8 @@ function drawMailEditor() {
   if ($('#mSend')) $('#mSend').onclick = async () => { if (MAIL.dirty && !(await save(true))) return; mailSendDlg(Object.assign({}, t, ED.get())); };
 }
 
-async function mailPreview(box, subject, body, vars, attachments) {
-  const { data, error } = await sb.rpc('mail_preview', { p_subject: subject, p_body: body, p_vars: vars || null });
+async function mailPreview(box, subject, body, vars, attachments, key) {
+  const { data, error } = await sb.rpc('mail_preview', { p_subject: subject, p_body: body, p_vars: vars || null, p_key: key || null });
   if (error) { box.innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
   const html = await mailToEditor(data.html);
   box.innerHTML = `<div class="mprevh"><b>主旨：</b>${esc(data.subject)}${(attachments || []).length ? `<br><b>附件：</b>${attachments.map(a => '📎 ' + esc(a.name)).join('　')}` : ''}</div>
@@ -307,7 +310,7 @@ async function mailSendDlg(t) {
   await load();
   const extra = () => Object.fromEntries($$('#sEx input', d).map(i => [i.dataset.f, i.value.trim()]));
   const picked = () => $$('.slist input:checked', d).map(c => list[+c.dataset.i]);
-  $('#sPv', d).onclick = () => { const g = ED.get(), p = picked()[0]; mailPreview($('#sPrev', d), g.subject, g.body, Object.assign({}, p ? p.vars : {}, extra()), g.attachments); };
+  $('#sPv', d).onclick = () => { const g = ED.get(), p = picked()[0]; mailPreview($('#sPrev', d), g.subject, g.body, Object.assign({}, p ? p.vars : {}, extra()), g.attachments, t.key); };
   $('#sGo', d).onclick = async () => {
     const g = ED.get(), ex = extra(), refs = picked().map(x => x.ref);
     const emails = $('#sMails', d) ? $('#sMails', d).value.split(/[\s,;，、]+/).map(s => s.trim()).filter(Boolean) : [];
