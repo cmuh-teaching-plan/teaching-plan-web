@@ -129,6 +129,7 @@ const stamp = () => { const d = new Date(); return `${d.getFullYear() - 1911}${S
 
 /* ---------- 申請單（三步驟；已登入主持人與免登入共用） ---------- */
 const APPLY_CATS = ['全人健康照護', '能力導向教育(CBME)', '其他'];
+const MAIL_DOMAINS = ['@tool.caaumed.org.tw', '@gmail.com'];
 const APPLY_WINDOW = '依作業要點第四條：教學部每年 1–3 月公告；申請期間每年一次，2、3 月填具計畫申請單，4/1–5/31 繳交完整計畫書。實際日期以當年度公告為準。';
 const bigrams = (s) => { const t = String(s || '').replace(/[\s「」：:（）()，,、。]/g, '').toLowerCase(); const o = new Set(); for (let i = 0; i < t.length - 1; i++) o.add(t.slice(i, i + 2)); return o; };
 const jaccard = (a, b) => { if (!a.size || !b.size) return 0; let n = 0; a.forEach(x => { if (b.has(x)) n++; }); return n / (a.size + b.size - n); };
@@ -176,7 +177,8 @@ function applyForm(box, opt) {
       <div class="ast" data-s="0">
         ${f('name', '1. 計畫主持人姓名', inp('name', d.name || opt.me?.name))}
         ${f('emp', '2. 計畫主持人員工代號', inp('emp', opt.me?.emp || d.applicant_emp, '例如 D11929、T3831', opt.me ? 'readonly' : 'autocapitalize="characters"'), '<span id="a_empHint"></span>')}
-        ${f('mail', '3. 常用聯繫信箱或院內信箱', inp('mail', d.mail, '', 'type="email"'))}
+        ${(() => { const m = String(d.mail || ''), dom = MAIL_DOMAINS.find(x => m.toLowerCase().endsWith(x)), other = m && !dom;
+          return f('mail', '3. 常用聯繫信箱或院內信箱', `<div class="mailpair"><input id="a_mail" value="${esc(dom ? m.slice(0, -dom.length) : m)}" placeholder="${other ? '完整信箱' : '帳號'}" autocomplete="off" inputmode="email" autocapitalize="off" aria-describedby="a_maild_l"><select id="a_maild" aria-label="信箱網域">${MAIL_DOMAINS.map(x => `<option value="${x}" ${x === dom || (!m && x === MAIL_DOMAINS[0]) ? 'selected' : ''}>${x}</option>`).join('')}<option value="" ${other ? 'selected' : ''}>其他（輸入完整信箱）</option></select></div>`, '<span id="a_maild_l">院內信箱請選 @tool.caaumed.org.tw，只要填 @ 前面的帳號。</span>'); })()}
         ${f('tel', '4. 聯絡電話', inp('tel', d.tel, '手機或分機', 'type="tel"'))}
         ${f('unit', '5. 所屬單位名稱', inp('unit', d.unit))}
         ${f('unit_code', '6. 所屬單位代碼', inp('unit_code', d.unit_code, '例如 教學部(1K00)'))}
@@ -202,8 +204,9 @@ function applyForm(box, opt) {
       </div>
     </form>`;
   const $a = (s) => box.querySelector(s);
+  $a('#a_maild').addEventListener('change', () => { $a('#a_mail').placeholder = $a('#a_maild').value ? '帳號' : '完整信箱'; $a('#a_mail').focus(); });
   const val = () => ({
-    name: $a('#a_name').value.trim(), emp: $a('#a_emp').value.trim().toUpperCase(), mail: $a('#a_mail').value.trim(), tel: $a('#a_tel').value.trim(),
+    name: $a('#a_name').value.trim(), emp: $a('#a_emp').value.trim().toUpperCase(), mail: (() => { const u = $a('#a_mail').value.trim(), dm = $a('#a_maild').value; return !dm || u.includes('@') ? u : (u ? u + dm : ''); })(), tel: $a('#a_tel').value.trim(),
     unit: $a('#a_unit').value.trim(), unit_code: $a('#a_unit_code').value.trim(), category: ($a('input[name=a_cat]:checked') || {}).value || '',
     title: $a('#a_title').value.trim(), elig: $a('#a_elig').checked, step,
     co: [0, 1].map(i => ({ name: $a(`#a_co${i}n`).value.trim(), emp: $a(`#a_co${i}e`).value.trim().toUpperCase() })).filter(c => c.name || c.emp),
