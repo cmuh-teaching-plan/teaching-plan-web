@@ -31,6 +31,7 @@ td.bad{color:var(--red);font-weight:700}
     <button role="tab" data-t="fin" aria-selected="false">經費管理</button>
     <button role="tab" data-t="apps" aria-selected="false">申請案 <span class="badge" id="appBadge" hidden></span></button>
     <button role="tab" data-t="rev" aria-selected="false">審查分派與進度</button>
+    <button role="tab" data-t="mail" aria-selected="false">通知信</button>
     <button role="tab" data-t="score" aria-selected="false">審查分數</button>
     <button role="tab" data-t="pub" aria-selected="false">投稿追蹤</button>
     <button role="tab" data-t="roster" aria-selected="false">主持人名冊</button>
@@ -42,6 +43,7 @@ td.bad{color:var(--red);font-weight:700}
   <section id="v-fin" hidden></section>
   <section id="v-apps" hidden></section>
   <section id="v-rev" hidden></section>
+  <section id="v-mail" hidden></section>
   <section id="v-score" hidden></section>
   <section id="v-pub" hidden></section>
   <section id="v-roster" hidden></section>
@@ -51,6 +53,7 @@ td.bad{color:var(--red);font-weight:700}
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="common.js"></script>
+<script src="mail.js"></script>
 <script>
 let ME, STAFF = [], PROJ = [], SCORE_CTX = null;
 const staffName = id => { const s = STAFF.find(x => x.user_id === id); return s ? s.name + (s.active ? '' : '（已停用）') : '—'; };
@@ -58,12 +61,12 @@ const isAdmin = () => ME.role === 'sysadmin';
 const canManage = () => ME.role === 'sysadmin' || ME.role === 'officer';
 
 /* ---------- 分頁切換 ---------- */
-const LOADERS = { dash: loadDash, proj: loadProj, fin: loadFin, apps: loadApps, rev: loadRev, score: loadScore, pub: loadPub, roster: loadRoster, staff: loadStaff, audit: loadAudit };
+const LOADERS = { dash: loadDash, proj: loadProj, fin: loadFin, apps: loadApps, rev: loadRev, mail: loadMail, score: loadScore, pub: loadPub, roster: loadRoster, staff: loadStaff, audit: loadAudit };
 function show(t) {
   $$('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === t)));
   Object.keys(LOADERS).forEach(k => $('#v-' + k).hidden = k !== t);
+  if (t !== 'mail' || !location.hash.startsWith('#mail?')) history.replaceState(null, '', '#' + t);
   LOADERS[t]();
-  history.replaceState(null, '', '#' + t);
 }
 $$('.tabs button').forEach(b => b.onclick = () => show(b.dataset.t));
 
@@ -1133,7 +1136,13 @@ async function loadRev() {
     const url = new URL('review.html?t=' + data, location.href).href;
     const d = openDialog(`<h3>${esc(r.name)} 委員的專屬連結</h3><p class="hint">只會顯示這一次，請複製後寄給委員（請勿公開）。委員點開後先做利益迴避聲明，再開始評分。</p>
       <div class="row"><input id="lk" value="${esc(url)}" readonly style="flex:1;min-width:0" aria-label="專屬連結"><button class="btn small" id="cp">複製</button></div>
-      <div class="acts"><button class="btn" id="ok">完成</button></div>`);
+      ${r.mail ? `<p class="hint" style="margin-top:12px">也可以直接用院內信箱寄「委員審查邀請」給 ${esc(r.mail)}（內容可在「通知信」分頁修改）。</p>` : '<p class="hint" style="margin-top:12px">這位委員沒有填信箱，請複製連結自行寄送，或先到「編輯」補上信箱。</p>'}
+      <div class="acts">${r.mail ? '<button class="btn ghost" id="inv">寄邀請信給委員</button>' : ''}<button class="btn" id="ok">完成</button></div>`);
+    if ($('#inv', d)) $('#inv', d).onclick = async () => {
+      const { error: e2 } = await sb.rpc('mail_reviewer_invite', { p_id: r.id, p_token: data });
+      if (e2) return toast(errText(e2));
+      $('#inv', d).disabled = true; $('#inv', d).textContent = '邀請信已排入'; toast('邀請信已排入，約 1 分鐘內寄出（可在「通知信」看寄件紀錄）');
+    };
     $('#cp', d).onclick = async () => { try { await navigator.clipboard.writeText(url); toast('已複製'); } catch { $('#lk', d).select(); } };
     $('#ok', d).onclick = () => { d.close(); loadRev(); };
   });
@@ -1527,7 +1536,7 @@ function changePw(forced) {
   await refreshStaff();
   const { data: ctx } = await sb.from('meta').select('value').eq('key', 'score_context').maybeSingle();
   SCORE_CTX = ctx ? ctx.value : null;
-  const h = (location.hash || '#dash').slice(1);
+  const h = (location.hash || '#dash').slice(1).split('?')[0];
   await themes();
   show(h in LOADERS ? h : 'dash');
   sb.from('applications').select('id', { count: 'exact', head: true }).eq('status', 'submitted').then(r => updAppBadge(r.count || 0));

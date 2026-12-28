@@ -43,3 +43,4 @@ body.staff{--accent:#243B53;--accent-soft:#D6E6F5}
 body{background:var(--bg)}
 .lc{border-radius:18px;border:1px solid var(--line);box-shadow:none}
 .search .go{color:var(--now)}
+.tabs{gap:6px}.tabs button{padding:8px 14px;font-size:15px}
