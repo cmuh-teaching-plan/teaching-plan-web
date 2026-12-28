@@ -1,0 +1,32 @@
+# 防止 Supabase 免費版因 7 天沒人使用而暫停：每 3 天自動查詢一次公開計畫清單。
+# 查詢失敗（資料庫已暫停或連不上）時，這個排程會顯示失敗，GitHub 會寄信通知儲存庫管理者。
+# 注意：公開儲存庫若 60 天都沒有任何更新，GitHub 會自動停用排程，屆時到 Actions 分頁按「Enable workflow」即可。
+name: 保持資料庫啟用
+
+on:
+  schedule:
+    - cron: "17 1 */3 * *"   # 每 3 天，台灣時間上午 9:17
+  workflow_dispatch:          # 也可以在 Actions 分頁手動按「Run workflow」
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 查詢公開計畫清單
+        env:
+          SB_URL: https://tgjbjadctjxbqqttxizr.supabase.co
+          SB_KEY: sb_publishable_AHEQc0G1aX_zECBJjERLfg_mroDQRWp   # 公開金鑰，網頁本來就有，只能讀公開資料
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o out.json -w "%{http_code}" -X POST "$SB_URL/rest/v1/rpc/list_public_projects" \
+              -H "apikey: $SB_KEY" -H "Content-Type: application/json" -d '{}')
+            if [ "$code" = "200" ]; then
+              n=$(jq 'length' out.json)
+              echo "資料庫正常，公開計畫 $n 件"
+              [ "$n" -gt 0 ] && exit 0
+            fi
+            echo "第 $i 次失敗（HTTP $code），30 秒後重試"; sleep 30
+          done
+          echo "::error::資料庫沒有回應，可能已被暫停。請到 Supabase 後台按 Resume project。"
+          exit 1
