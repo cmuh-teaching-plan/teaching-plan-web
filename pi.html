@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>我的計畫｜全院教學研究計畫查詢系統</title><link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=1228c">
+<link rel="stylesheet" href="style.css?v=1228e">
 <style>
 .pj{margin-bottom:18px}
 .pj h3{margin:4px 0 10px;font-size:18px}
@@ -9,7 +9,11 @@
 .dl div{background:var(--p95);border-radius:12px;padding:10px 14px;font-size:13.5px}
 .dl b{display:block;font-size:15px}
 .bar{height:8px;background:#eee4da;border-radius:99px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--p40)}
-</style><link rel="stylesheet" href="theme.css?v=1228c">
+/* 以主持人身分檢視（唯讀） */
+.vabar{position:sticky;top:0;z-index:50;background:#7E57C2;color:#fff;padding:10px 20px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:14.5px}
+.vabar b{font-size:15px}.vabar a,.vabar button{margin-left:auto;background:#fff;color:#5B3E8F;border:0;border-radius:999px;padding:6px 16px;font:inherit;font-weight:700;cursor:pointer;text-decoration:none}
+body.viewas [data-up],body.viewas [data-ext],body.viewas [data-wd],body.viewas #newApp,body.viewas #nf .btn,body.viewas #pwBtn,body.viewas label.btn{display:none!important}
+</style><link rel="stylesheet" href="theme.css?v=1228e">
 </head><body>
 <header class="top"><div class="in">
   <a class="brand" href="pi.html">我的教學改進計畫</a>
@@ -31,9 +35,12 @@
   <div id="list"><div class="loading">載入中…</div></div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="common.js?v=1228c"></script>
+<script src="common.js?v=1228e"></script>
 <script>
 let ME;
+const AS = (new URLSearchParams(location.search).get('as') || '').trim().toUpperCase();   // 承辦人以主持人身分檢視
+let VIEW = false;
+const ro = () => { toast('目前是唯讀檢視，不能操作'); return true; };
 function due(label, s, isDone) {
   if (isDone) return `<div>${label}<b><span class="pill ok">已繳交</span></b></div>`;
   if (!s) return `<div>${label}<b class="muted">依作業要點</b></div>`;
@@ -74,14 +81,17 @@ function eligFromTodo() {
   return out;
 }
 async function loadApps() {
-  const [cyc, { data: apps }, { data: files }] = await Promise.all([getCycle(),
-    sb.from('applications').select('id,title,status,category,created_at,submitted_at,decided_at,decision_note,project_code,co_members,name,mail,tel,unit,unit_code,elig,draft_step,applicant_emp,accepted_at,admin_review,proposal_at').order('created_at', { ascending: false }),
-    sb.from('app_files').select('id,application_id,storage_path,file_name,size_bytes,uploaded_at,received_at,returned_at,return_note,deleted_at').is('deleted_at', null).order('uploaded_at', { ascending: false })]);
+  let qa = sb.from('applications').select('id,title,status,category,created_at,submitted_at,decided_at,decision_note,project_code,co_members,name,mail,tel,unit,unit_code,elig,draft_step,applicant_emp,accepted_at,admin_review,proposal_at').order('created_at', { ascending: false });
+  if (VIEW) qa = qa.eq('applicant_emp', ME.emp);
+  const [cyc, { data: apps }] = await Promise.all([getCycle(), qa]);
+  let qf = sb.from('app_files').select('id,application_id,storage_path,file_name,size_bytes,uploaded_at,received_at,returned_at,return_note,deleted_at').is('deleted_at', null).order('uploaded_at', { ascending: false });
+  if (VIEW) qf = qf.in('application_id', (apps || []).map(a => a.id).concat([-1]));
+  const { data: files } = await qf;
   const list = (apps || []).filter(a => a.status !== 'draft'), draft = (apps || []).find(a => a.status === 'draft');
-  const canApply = !cyc.apply_from || cyc.apply_open;
+  const canApply = !VIEW && (!cyc.apply_from || cyc.apply_open);
   const card = (a) => {
     const fs = (files || []).filter(f => f.application_id === a.id), ar = a.admin_review || {};
-    const fix = ar.result === 'fix' && !ar.resubmitted_at, canUp = a.status === 'submitted' && a.accepted_at && (cyc.proposal_open || ar.result === 'fix');
+    const fix = ar.result === 'fix' && !ar.resubmitted_at, canUp = !VIEW && a.status === 'submitted' && a.accepted_at && (cyc.proposal_open || ar.result === 'fix');
     const S = [['送出申請表', true], ['教學部受理', !!a.accepted_at], ['繳交計畫書', fs.length > 0], ['行政審查', ar.result === 'pass'], ['委員審查', a.status !== 'submitted'], ['審查結果', a.status !== 'submitted']];
     const now = S.findIndex(x => !x[1]);
     const steps = `<ol class="wiz" aria-label="申請進度" style="margin:10px 0">${S.map(([t, ok], i) => `<li class="${ok ? 'done' : i === now ? 'on' : ''}"><i>${ok ? '✓' : i + 1}</i><span>${t}</span></li>`).join('')}</ol>`;
@@ -134,7 +144,7 @@ async function loadApps() {
 }
 /* ---------- 首頁待辦 ---------- */
 async function loadTodo() {
-  const { data } = await sb.rpc('pi_todo');
+  const { data } = VIEW ? await sb.rpc('pi_todo_as', { p_emp: ME.emp }) : await sb.rpc('pi_todo');
   TODO = data || [];
   const items = [];
   (data || []).forEach(t => {
@@ -166,7 +176,7 @@ async function reportBlock(p, closed) {
   const midOk = done(p.mid_done) || (ups || []).some(u => u.kind === 'interim' && u.received_at);
   return `<h4 class="sec-h">報告繳交</h4>
     ${list ? `<ul class="files">${list}</ul>` : '<p class="muted" style="margin:0">尚未上傳任何報告。</p>'}
-    ${closed ? '' : `<div class="row" style="margin-top:10px">
+    ${closed || VIEW ? '' : `<div class="row" style="margin-top:10px">
       ${midOk ? '' : `<button class="btn small" data-up="interim">上傳期中報告</button>`}
       <button class="btn small" data-up="final">上傳成果報告</button>
       <span class="hint">PDF、Word、PowerPoint、Excel 或 ZIP，單檔 30 MB 以內</span></div>`}`;
@@ -177,7 +187,7 @@ function extBlock(p, closed) {
   if (r && r.status === 'pending') st = `<div class="banner info" style="margin:0">審查中：申請展延至 <b>${esc(r.end)}</b>（${when(r.at)} 送出）<br>原因：${esc(r.reason)}</div>`;
   else if (r && r.status === 'approved') st = `<p style="margin:0"><span class="pill ok">已核准</span> 展延至 <b>${esc(r.end)}</b>${r.note ? `・${esc(r.note)}` : ''}</p>`;
   else if (r && r.status === 'rejected') st = `<p style="margin:0"><span class="pill bad">未核准</span> 申請延至 ${esc(r.end)}・${esc(r.note || '')}</p>`;
-  const can = !closed && !(r && r.status === 'pending');
+  const can = !VIEW && !closed && !(r && r.status === 'pending');
   if (!st && !can) return '';
   return `<h4 class="sec-h">展延申請</h4>${st}${can ? `<div class="row" style="margin-top:10px"><button class="btn small ghost" data-ext="1">申請展延</button></div>` : ''}`;
 }
@@ -202,13 +212,13 @@ async function projectCard(p, unread) {
   </article>`;
 }
 let PROJS = [];
-function initPubs() { $$('#list .pubs[data-pubs]').forEach(b => { const code = b.closest('article').dataset.code; const pubs = JSON.parse(b.dataset.pubs || '[]'); b.removeAttribute('data-pubs'); pubEditor(b, code, pubs, true, (np) => { const p = PROJS.find(x => x.code === code); p.detail = Object.assign({}, p.detail, { pubs: np }); }); }); }
+function initPubs() { $$('#list .pubs[data-pubs]').forEach(b => { const code = b.closest('article').dataset.code; const pubs = JSON.parse(b.dataset.pubs || '[]'); b.removeAttribute('data-pubs'); pubEditor(b, code, pubs, !VIEW, (np) => { const p = PROJS.find(x => x.code === code); p.detail = Object.assign({}, p.detail, { pubs: np }); }); }); }
 async function loadProjects() {
-  const [{ data, error }, { data: un }] = await Promise.all([
-    sb.from('projects').select('code,name,year,unit,pi_emp,co_pi_emps,start_roc,end_roc,interim_due,final_due,mid_done,final_done,ext,ext_request,detail').order('code', { ascending: false }),
-    sb.rpc('my_unread')]);
+  let qp = sb.from('projects').select('code,name,year,unit,pi_emp,co_pi_emps,start_roc,end_roc,interim_due,final_due,mid_done,final_done,ext,ext_request,detail').order('code', { ascending: false });
+  if (VIEW) qp = qp.or(`pi_emp.eq.${ME.emp},co_pi_emps.cs.{${ME.emp}}`);
+  const [{ data, error }, { data: un }] = await Promise.all([qp, VIEW ? Promise.resolve({ data: [] }) : sb.rpc('my_unread')]);
   if (error) { $('#list').innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
-  if (!data.length) { $('#list').innerHTML = '<div class="card empty">目前沒有您主持或共同主持的計畫。</div>'; return; }
+  if (!data.length) { $('#list').innerHTML = `<div class="card empty">目前沒有${VIEW ? '這位主持人' : '您'}主持或共同主持的計畫。</div>`; return; }
   PROJS = data;
   const um = Object.fromEntries((un || []).map(x => [x.project_code, x.unread]));
   $('#list').innerHTML = (await Promise.all(data.map(p => projectCard(p, um[p.code] || 0)))).join('');
@@ -252,8 +262,9 @@ $('#list').addEventListener('click', async e => {
   const card = e.target.closest('article[data-code]'); if (!card) return;
   const p = PROJS.find(x => x.code === card.dataset.code);
   const dl = e.target.closest('[data-dl]'); if (dl) return downloadFile(dl.dataset.dl, dl.dataset.name);
-  if (e.target.closest('[data-ext]')) return extDialog(p);
+  if (e.target.closest('[data-ext]')) return VIEW ? ro() : extDialog(p);
   const up = e.target.closest('[data-up]');
+  if (up && VIEW) return ro();
   if (up) {
     const fi = card.querySelector('input[type=file]');
     fi.onchange = async () => {
@@ -269,17 +280,31 @@ $('#list').addEventListener('click', async e => {
 $('#list').addEventListener('toggle', e => {
   const det = e.target; if (!det.matches || !det.matches('details.chat') || !det.open) return;
   const code = det.closest('article').dataset.code;
+  if (VIEW) return messageThread(det.querySelector('.thread'), code, { canPost: false, markRead: false, mineRole: 'pi' });
   messageThread(det.querySelector('.thread'), code, { onRead: () => { const b = det.querySelector('summary .badge'); b && b.remove(); loadTodo(); } });
 }, true);
 
 (async () => {
   ME = await whoAmI();
-  if (!ME || ME.kind !== 'pi') { location.href = 'login.html'; return; }
+  if (AS && ME && ME.kind === 'staff') {
+    // 承辦人以主持人身分檢視：只能看、不能操作；開啟時寫入操作紀錄
+    if (!['sysadmin', 'officer'].includes(ME.role)) { document.body.innerHTML = '<main class="main"><div class="card empty">只有承辦人與系統管理者可以使用「檢視主持人畫面」。</div></main>'; return; }
+    const { data: v, error } = await sb.rpc('view_as_start', { p_emp: AS });
+    if (error) { document.body.innerHTML = `<main class="main"><div class="card empty">${esc(errText(error))}</div></main>`; return; }
+    const staffName = ME.name;
+    ME = { kind: 'pi', emp: v.emp, name: v.name, notify_mail: v.notify_mail };
+    VIEW = true; document.body.classList.add('viewas');
+    document.title = '［檢視］' + v.name + '｜我的計畫';
+    document.body.insertAdjacentHTML('afterbegin', `<div class="vabar" role="status"><span>👁 <b>您正以「${esc(v.name)}（${esc(v.emp)}）」的身分檢視</b>・唯讀，不能上傳或送出${v.activated ? '' : '・這位主持人尚未開通帳號'}</span><span style="opacity:.85">檢視者：${esc(staffName)}（已記入操作紀錄）</span><a href="staff.html#roster">回到後台</a></div>`);
+    $('#out').hidden = true;
+    $$('#nf input').forEach(i => i.disabled = true);
+  } else if (!ME || ME.kind !== 'pi') { location.href = 'login.html'; return; }
   $('#who').textContent = `${ME.name}（${ME.emp}）`;
   $('#out').onclick = logout;
   $('#nm').value = ME.notify_mail || '';
   $('#nf').onsubmit = async e => {
     e.preventDefault(); $('#ne').textContent = '';
+    if (VIEW) return ro();
     const v = $('#nm').value.trim();
     if (v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { $('#ne').textContent = '信箱格式不正確'; return; }
     const { error } = await sb.from('pi_roster').update({ notify_mail: v || null }).eq('emp', ME.emp);

@@ -111,19 +111,19 @@ const fileSize = (n) => n == null ? '' : n > 1048576 ? (n / 1048576).toFixed(1) 
 const when = (t) => t ? new Date(t).toLocaleString('zh-TW', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
 /* ---------- 留言串（計畫內）：canPost=false 時唯讀 ---------- */
-async function messageThread(box, code, { canPost = true, onRead } = {}) {
+async function messageThread(box, code, { canPost = true, onRead, markRead = true, mineRole = null } = {}) {
   box.innerHTML = '<div class="loading">載入留言…</div>';
   const { data, error } = await sb.from('messages').select('id,author_name,author_role,author_uid,body,created_at').eq('project_code', code).order('id');
   if (error) { box.innerHTML = `<div class="err">${esc(errText(error))}</div>`; return; }
   const { data: { session } } = await sb.auth.getSession();
   const me = session?.user?.id;
   box.innerHTML = `<div class="msgs" role="log" aria-live="polite">${data.length ? data.map(m => `
-      <div class="msg ${m.author_role === 'system' ? 'sys' : m.author_uid === me ? 'mine' : ''}">
+      <div class="msg ${m.author_role === 'system' ? 'sys' : (mineRole ? m.author_role === mineRole : m.author_uid === me) ? 'mine' : ''}">
         <div class="mh"><b>${esc(m.author_role === 'system' ? '系統通知' : m.author_name || '')}</b>${m.author_role === 'system' && m.author_name ? `<span>（${esc(m.author_name)}）</span>` : m.author_role === 'staff' ? '<span>教學部</span>' : m.author_role === 'pi' ? '<span>計畫主持人</span>' : ''}<time>${when(m.created_at)}</time></div>
         <div class="mb">${esc(m.body)}</div></div>`).join('') : '<p class="muted" style="margin:0">還沒有留言。</p>'}</div>
     ${canPost ? `<form class="mf"><label class="sr" for="mt-${esc(code)}">留言內容</label><textarea id="mt-${esc(code)}" rows="2" maxlength="4000" placeholder="輸入留言…"></textarea><button class="btn">送出</button></form><div class="err" role="alert"></div>` : ''}`;
   const list = box.querySelector('.msgs'); list.scrollTop = list.scrollHeight;
-  await sb.rpc('mark_read', { p_code: code }); onRead && onRead();
+  if (markRead) { await sb.rpc('mark_read', { p_code: code }); onRead && onRead(); }
   if (!canPost) return;
   box.querySelector('.mf').onsubmit = async (e) => {
     e.preventDefault();

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>教學部後台｜全院教學研究計畫查詢系統</title><link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=1228c">
+<link rel="stylesheet" href="style.css?v=1228e">
 <style>
 .filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin:0 0 14px}
 @media (max-width:700px){.filters{grid-template-columns:1fr}}
@@ -15,7 +15,7 @@
 .pv{max-height:46vh}
 td.bad{color:var(--red);font-weight:700}
 .detail{font-size:12.5px;color:var(--onv);max-width:420px;word-break:break-all}
-</style><link rel="stylesheet" href="theme.css?v=1228c">
+</style><link rel="stylesheet" href="theme.css?v=1228e">
 </head><body>
 <header class="top"><div class="in">
   <a class="brand" href="staff.html">教學部後台・教學改進計畫</a>
@@ -52,9 +52,9 @@ td.bad{color:var(--red);font-weight:700}
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="common.js?v=1228c"></script>
-<script src="mail.js?v=1228c"></script>
-<script src="roster-match.js?v=1228d"></script>
+<script src="common.js?v=1228e"></script>
+<script src="mail.js?v=1228e"></script>
+<script src="roster-match.js?v=1228e"></script>
 <script>
 let ME, STAFF = [], PROJ = [], SCORE_CTX = null;
 const staffName = id => { const s = STAFF.find(x => x.user_id === id); return s ? s.name + (s.active ? '' : '（已停用）') : '—'; };
@@ -369,7 +369,7 @@ function projDetail(code) {
     <p class="muted" style="margin:0">${esc(p.code)}・${esc(p.year || '')} 年度</p>
     <h3>${esc(p.name)}</h3>
     <dl class="kv" style="margin-top:14px">
-      <dt>主持人</dt><dd>${esc(p.pi_name || '')}（${esc(p.pi_emp || '')}）・${esc(p.unit || '')}${(p.co_pi_emps || []).length ? `<br><span class="muted">共同主持人：${p.co_pi_emps.map(esc).join('、')}</span>` : ''}</dd>
+      <dt>主持人</dt><dd>${esc(p.pi_name || '')}（${esc(p.pi_emp || '')}）・${esc(p.unit || '')}${p.pi_emp && canManage() ? ` <a class="linkbtn" href="pi.html?as=${encodeURIComponent(p.pi_emp)}" target="_blank" rel="noopener">檢視主持人畫面</a>` : ''}${(p.co_pi_emps || []).length ? `<br><span class="muted">共同主持人：${p.co_pi_emps.map(esc).join('、')}</span>` : ''}</dd>
       <dt>核定金額</dt><dd>${money(p.budget)} 元</dd>
       <dt>目前期限</dt><dd>期中 ${esc(o.interim_due || '—')}・展延申請 ${esc(o.ext_due || '—')}・成果 ${esc(o.final_due || '—')}${o.overdue ? ' <span class="pill bad">有逾期</span>' : ''}</dd>
       <dt>審查分數</dt><dd>${scoreText(p)}</dd>
@@ -1337,6 +1337,7 @@ async function loadRoster() {
       <div class="stat ok"><b>${act}</b><span>已開通帳號</span></div>
       <div class="stat ${lk ? 'alert' : 'ok'}"><b>${lk}</b><span>輸錯被暫停</span></div>
     </div>
+    ${canManage() ? '<div class="card demo" id="demoBox"></div>' : ''}
     <div class="filters"><div><label class="sr" for="rq">搜尋</label><input id="rq" type="search" placeholder="搜尋員工代號或姓名" value="${esc(RF.q)}"></div>
       <div><label class="sr" for="rf">篩選</label><select id="rf">
         <option value="">全部</option><option value="nol4">尚未設定後四碼</option><option value="ready">可開通（已設定、未開通）</option>
@@ -1360,6 +1361,7 @@ async function loadRoster() {
       <td>${r.has_mail ? '<span class="pill ok">有</span>' : '<span class="pill warn">沒有</span>'}</td>
       <td>${r.locked ? '<span class="pill bad">輸錯暫停中</span>' : r.activated ? `<span class="pill ok">已開通</span> <span class="muted" style="font-size:12px">${new Date(r.activated_at).toLocaleDateString('zh-TW')}</span>` : '<span class="pill mute">未開通</span>'}</td>
       ${canManage() ? `<td class="row" style="gap:6px">
+        <a class="btn small ghost" href="pi.html?as=${encodeURIComponent(r.emp)}" target="_blank" rel="noopener" title="以這位主持人的身分檢視（唯讀，會記入操作紀錄）">檢視主持人畫面</a>
         <button class="btn small ghost" data-act="l4" data-emp="${esc(r.emp)}">${r.has_last4 ? '更正後四碼' : '設定後四碼'}</button>
         ${r.locked ? `<button class="btn small" data-act="unlock" data-emp="${esc(r.emp)}">解除暫停</button>` : ''}
         ${r.activated ? `<button class="btn small danger" data-act="reset" data-emp="${esc(r.emp)}">重設帳號</button>` : ''}</td>` : ''}
@@ -1372,6 +1374,7 @@ async function loadRoster() {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = '主持人名冊匯入範本.csv'; a.click();
   };
   $('#imp').onclick = importRoster;
+  drawDemo();
   $('#rmatch').onclick = rosterMatchDlg;
   $('#rt').onclick = async (e) => {
     const b = e.target.closest('button[data-act]'); if (!b) return;
@@ -1387,6 +1390,39 @@ async function loadRoster() {
       if (error) return toast(error);
       toast(data?.message || '已重設'); loadRoster();
     }
+  };
+}
+
+// 測試主持人帳號（T00001＋測試計畫 TEST-001，不出現在公開查詢）
+async function drawDemo() {
+  const box = $('#demoBox'); if (!box) return;
+  const { data: st } = await sb.rpc('demo_status');
+  const s = st || {};
+  box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:flex-start;gap:16px">
+    <div style="flex:1;min-width:260px"><b>🧪 測試主持人帳號</b>
+      <p class="hint" style="margin:4px 0 0">用來自己操作一遍主持人流程（上傳報告、展延、留言、申請）。測試計畫 TEST-001 不會出現在公開查詢與首頁統計。
+      ${s.exists ? (s.activated ? '<br>狀態：<span class="pill ok">已開通</span>　登入頁用員工代號 <b>T00001</b> 與您設定的密碼登入。' : '<br>狀態：<span class="pill warn">尚未開通</span>　請到登入頁「第一次使用」，輸入員工代號 <b>T00001</b>、姓名 <b>測試主持人</b> 和您設定的 4 碼開通。') : ''}</p></div>
+    <div class="row" style="gap:8px">${s.exists
+      ? `<a class="btn small ghost" href="pi.html?as=T00001" target="_blank" rel="noopener">檢視測試主持人畫面</a>${s.activated ? '' : '<button class="btn small ghost" id="demoMk">重設開通碼</button>'}<button class="btn small ghost danger" id="demoClr">清除測試資料</button>`
+      : '<button class="btn small" id="demoMk">建立測試帳號</button>'}</div></div>
+    <p class="hint" style="margin:8px 0 0">建議用<b>另一個瀏覽器或無痕視窗</b>登入測試主持人，這樣後台不會被登出。</p>`;
+  if ($('#demoMk')) $('#demoMk').onclick = () => {
+    const d = openDialog(`<h3>${s.exists ? '重設' : '建立'}測試主持人帳號</h3>
+      <p class="hint">系統會建立員工代號 <b>T00001</b>「測試主持人」和一件測試計畫 TEST-001。請自訂一組 4 碼當作開通用的「身分證後四碼」（只存加密值）。</p>
+      <label for="dl4">開通用 4 碼</label><input id="dl4" maxlength="4" inputmode="numeric" placeholder="例如 0000" autocomplete="off">
+      <div class="err" id="dE" role="alert"></div><div class="acts"><button class="btn ghost" id="dX">取消</button><button class="btn" id="dOk">確定</button></div>`);
+    $('#dX', d).onclick = d.close;
+    $('#dOk', d).onclick = async () => {
+      const { error } = await sb.rpc('demo_setup', { p_last4: $('#dl4', d).value });
+      if (error) { $('#dE', d).textContent = errText(error); return; }
+      d.close(); toast('測試帳號已建立。請在無痕視窗開登入頁 →「第一次使用」開通', 6000); loadRoster();
+    };
+  };
+  if ($('#demoClr')) $('#demoClr').onclick = async () => {
+    if (!confirm('清除測試計畫的上傳紀錄、留言、經費、展延、投稿與測試主持人的申請？\n（測試帳號本身保留，可以繼續使用）')) return;
+    const { error } = await sb.rpc('demo_clear');
+    if (error) return toast(errText(error));
+    toast('測試資料已清除'); loadRoster();
   };
 }
 
