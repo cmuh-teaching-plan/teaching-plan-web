@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>教學部後台｜全院教學研究計畫查詢系統</title><link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=1230f">
+<link rel="stylesheet" href="style.css?v=1230g">
 <style>
 .filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin:0 0 14px}
 @media (max-width:700px){.filters{grid-template-columns:1fr}}
@@ -15,7 +15,7 @@
 .pv{max-height:46vh}
 td.bad{color:var(--red);font-weight:700}
 .detail{font-size:12.5px;color:var(--onv);max-width:420px;word-break:break-all}
-</style><link rel="stylesheet" href="theme.css?v=1230f">
+</style><link rel="stylesheet" href="theme.css?v=1230g">
 </head><body>
 <header class="top"><div class="in">
   <a class="brand" href="staff.html">教學部後台・教學改進計畫</a>
@@ -44,15 +44,17 @@ td.bad{color:var(--red);font-weight:700}
   <section id="v-roster" hidden></section>
   <section id="v-staff" hidden></section>
   <section id="v-audit" hidden></section>
+  <section id="v-work" hidden></section>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="common.js?v=1230f"></script>
-<script src="mail.js?v=1230f"></script>
-<script src="docs.js?v=1230f"></script>
-<script src="report.js?v=1230f"></script>
-<script src="table-sort.js?v=1230f"></script>
-<script src="roster-match.js?v=1230f"></script>
+<script src="common.js?v=1230g"></script>
+<script src="mail.js?v=1230g"></script>
+<script src="docs.js?v=1230g"></script>
+<script src="report.js?v=1230g"></script>
+<script src="table-sort.js?v=1230g"></script>
+<script src="work.js?v=1230g"></script>
+<script src="roster-match.js?v=1230g"></script>
 <script>
 let ME, STAFF = [], PROJ = [], SCORE_CTX = null;
 const staffName = id => { const s = STAFF.find(x => x.user_id === id); return s ? s.name + (s.active ? '' : '（已停用）') : '—'; };
@@ -60,7 +62,7 @@ const isAdmin = () => ME.role === 'sysadmin';
 const canManage = () => ME.role === 'sysadmin' || ME.role === 'officer';
 
 /* ---------- 分頁切換 ---------- */
-const LOADERS = { dash: loadDash, proj: loadProj, fin: loadFin, apps: loadApps, rev: loadRev, mail: loadMail, docs: loadDocsAdmin, score: loadScore, pub: loadPub, roster: loadRoster, staff: loadStaff, audit: loadAudit };
+const LOADERS = { dash: loadDash, proj: loadProj, fin: loadFin, apps: loadApps, rev: loadRev, mail: loadMail, docs: loadDocsAdmin, score: loadScore, pub: loadPub, roster: loadRoster, staff: loadStaff, audit: loadAudit, work: loadWork };
 /* 篩選條件保留：換分頁、重新整理後維持原本的篩選（關掉瀏覽器分頁後清除） */
 function keepFilters() { try { sessionStorage.setItem('tpq-filters', JSON.stringify({ PF, SF, PB, FF, AF, RF })); } catch (_) {} }
 function restoreFilters() {
@@ -76,7 +78,7 @@ function show(t) {
   keepFilters();
   $$('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === t)));
   Object.keys(LOADERS).forEach(k => $('#v-' + k).hidden = k !== t);
-  if (t !== 'mail' || !location.hash.startsWith('#mail?')) history.replaceState(null, '', '#' + t);
+  if (t !== 'work' && (t !== 'mail' || !location.hash.startsWith('#mail?'))) history.replaceState(null, '', '#' + t);
   LOADERS[t]();
 }
 $$('.tabs button').forEach(b => b.onclick = () => show(b.dataset.t));
@@ -164,7 +166,7 @@ async function loadDash() {
     </div>
     <p class="hint">交接清單：每件計畫的承辦人、期限、繳交狀態與待辦，給新承辦人或主管看。${isAdmin() ? '<br>備份：所有資料表（含操作紀錄）存成 Excel 與 JSON 兩份；不含身分證後四碼。上傳的檔案本體存放在雲端檔案空間，不在備份檔內。建議每學期備份一次，存到教學部共用資料夾。' : ''}</p>
     <p class="hint" style="margin-top:18px">新承辦人接手時：請系統管理者在「人員」新增帳號並轉移計畫；所有計畫、附件、留言與操作紀錄都會保留。</p>`;
-  const go = async e => { const li = e.target.closest('li[data-code]'); if (!li) return; await ensureProj(); projDetail(li.dataset.code); };
+  const go = async e => { const li = e.target.closest('li[data-code]'); if (!li) return; await ensureProj(); openWork(li.dataset.code); };
   ['#todo', '#watch'].forEach(id => { const el = $(id); if (el) { el.onclick = go; el.onkeydown = e => { if (e.key === 'Enter') go(e); }; } });
   v.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { const g = b.dataset.go; if (g === 'app') { AF = 'submitted'; show('apps'); } else if (g === 'rev') show('rev'); else goProj(g); });
   $('#hx').onclick = exportHandover;
@@ -342,9 +344,9 @@ async function loadProj() {
   $('#pt').addEventListener('click', e => {
     const cb = e.target.closest('[data-sel]');
     if (cb) { cb.checked ? SEL.add(cb.dataset.sel) : SEL.delete(cb.dataset.sel); $('#selInfo').textContent = SEL.size ? `・已勾選 ${SEL.size} 件` : ''; return; }
-    const r = e.target.closest('tr[data-code]'); if (r) projDetail(r.dataset.code);
+    const r = e.target.closest('tr[data-code]'); if (r) openWork(r.dataset.code);
   });
-  $('#pt').addEventListener('keydown', e => { const r = e.target.closest('tr[data-code]'); if (r && e.key === 'Enter' && !e.target.matches('input')) projDetail(r.dataset.code); });
+  $('#pt').addEventListener('keydown', e => { const r = e.target.closest('tr[data-code]'); if (r && e.key === 'Enter' && !e.target.matches('input')) openWork(r.dataset.code); });
   $('#bXls').onclick = exportOverview;
   if (canManage()) {
     $('#selAll').onchange = e => { ovRows().forEach(p => e.target.checked ? SEL.add(p.code) : SEL.delete(p.code)); draw(); };
@@ -488,7 +490,6 @@ function projDetail(code) {
         ${inp('e6', '展延申請期限（留空＝預設次年 6/30）', p.ext_due)}
         ${inp('e5', '成果報告期限（留空＝預設）', p.final_due, '依作業要點：次年 9/30 或展延迄日')}
         ${inp('e_ext', '展延期間（例 115/8/1～116/7/31）', p.ext)}
-        ${inp('e_note', '備註（主持人看不到）', p.note, '', true)}
       </div>
       <label for="e4">目前承辦人</label>
       <select id="e4" ${dis}><option value="">（未指定）</option>${officers.map(s => `<option value="${s.user_id}" ${s.user_id === p.case_officer ? 'selected' : ''}>${esc(s.name)}（${ROLE_NAME[s.role]}）</option>`).join('')}</select>
@@ -508,7 +509,7 @@ function projDetail(code) {
     const upd = { name: val('#e_name'), pi_name: val('#e_pi'), pi_emp: (val('#e_emp') || '').toUpperCase() || null, unit: val('#e_unit'),
       co_pi_emps: ($('#e_co', d).value || '').split(/[,，、\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean),
       budget: budget ? Number(budget.replace(/,/g, '')) : null, category: val('#e_cat'), theme: val('#e_theme'),
-      start_roc: val('#e1'), end_roc: val('#e2'), interim_due: val('#e3'), ext_due: val('#e6'), final_due: val('#e5'), ext: val('#e_ext'), note: val('#e_note'),
+      start_roc: val('#e1'), end_roc: val('#e2'), interim_due: val('#e3'), ext_due: val('#e6'), final_due: val('#e5'), ext: val('#e_ext'),
       case_officer: $('#e4', d).value || null };
     if (!upd.name) { $('#ee', d).textContent = '計畫名稱不可空白'; return; }
     const changed = Object.fromEntries(Object.entries(upd).filter(([k, v]) => JSON.stringify(p[k] ?? (k === 'co_pi_emps' ? [] : null)) !== JSON.stringify(v)));
@@ -526,7 +527,7 @@ function projDetail(code) {
     $('#sv', d).disabled = false;
     if (error) { $('#ee', d).textContent = errText(error); return; }
     if (dateKeys.length) await sb.rpc('remind_pis', { p_codes: [p.code], p_text: `期限調整：${dateKeys.map(k => `${DATES[k]} ${changed[k] || '（改回預設）'}`).join('、')}。原因：${changed.change_reason}` });
-    Object.assign(p, data); d.close(); toast(dateKeys.length ? '已儲存，並在留言區通知主持人' : '已儲存，並記錄在操作紀錄'); PROJ = []; if (!$('#v-proj').hidden) loadProj();
+    Object.assign(p, data); d.close(); toast(dateKeys.length ? '已儲存，並在留言區通知主持人' : '已儲存，並記錄在操作紀錄'); PROJ = []; if (!$('#v-proj').hidden) loadProj(); if (!$('#v-work').hidden) openWork(p.code, 'data');
   };
 }
 
@@ -571,7 +572,7 @@ async function loadScore() {
       ${ctx.map(c => `<tr><td>${esc(c.year)}</td><td>${c.ok ? `${c.ok.n} 件／${c.ok.avg}／${c.ok.min}～${c.ok.max}` : '—'}</td><td>${c.no ? `${c.no.n} 件／${c.no.avg}／${c.no.min}～${c.no.max}` : '—'}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">無資料</td></tr>'}</tbody></table></div>
       <p class="hint">評分參考：90 以上極力推薦、80–89 推薦、75–79 考慮推薦、70–74 不推薦、未達 70 極度不推薦。總評分平均 75 分（含）以上且過半數委員合格者始得通過。</p></div>`;
   [['#sy', 'y'], ['#sc', 'c'], ['#st', 't'], ['#ss', 'sort']].forEach(([id, k]) => $(id).onchange = e => { SF[k] = e.target.value; loadScore(); });
-  $('#sb2').onclick = e => { const r = e.target.closest('[data-code]'); if (r) projDetail(r.dataset.code); };
+  $('#sb2').onclick = e => { const r = e.target.closest('[data-code]'); if (r) openWork(r.dataset.code); };
   $('#sx').onclick = async () => {
     try { await loadXLSX(); const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(f.map((p, i) => ({ 排名: i + 1, 審查平均分數: scoreOf(p), 評語級距: bandLabel(scoreOf(p)), 計畫編號: p.code, 計畫名稱: p.name, 主持人: p.pi_name, 員工代號: p.pi_emp, 單位: p.unit, 類別: p.category, 主題: p.theme, 年度: p.year, 評分委員數: p.detail.score.n }))), '分數排行');
@@ -630,7 +631,7 @@ async function loadPub() {
     <p class="hint">點選列可開啟計畫${canManage() ? '，在計畫視窗的「投稿與發表」代主持人登錄' : ''}。主持人也可以登入後自行登錄。</p>`;
   v.querySelectorAll('[data-pk]').forEach(b => b.onclick = () => { PB.kind = b.dataset.pk; loadPub(); });
   $('#pby').onchange = e => { PB.y = e.target.value; loadPub(); };
-  $('#pbb').onclick = e => { const r = e.target.closest('[data-code]'); if (r) projDetail(r.dataset.code); };
+  $('#pbb').onclick = e => { const r = e.target.closest('[data-code]'); if (r) openWork(r.dataset.code); };
   $('#pbX').onclick = async () => {
     try { await loadXLSX(); const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(list.map(r => ({ 狀態: r.pub ? r.pub.status : PUB_LABEL[r.kind], 計畫編號: r.p.code, 計畫名稱: r.p.name, 執行單位: r.p.unit, 計畫主持人: r.p.pi_name, 員工代號: r.p.pi_emp,
@@ -1071,7 +1072,7 @@ function projNext(p) {
   else if (!o.final_sent && df != null) L.push(df < 0 ? `成果報告已逾期 ${-df} 天：可在「計畫總覽」勾選後按「提醒主持人」催繳。` : `成果報告 ${o.final_due} 到期（剩 ${df} 天）。`);
   else if (o.final_sent) L.push('成果報告已繳：確認收件與經費核銷完成後，按下方「確認結案」。');
   if (!L.length) return nextBox('todo', '依進度執行中，目前沒有需要處理的事。');
-  return nextBox(L.length && /逾期|指定承辦人/.test(L[0]) ? 'warn' : 'todo', L[0], L.length > 1 ? '其他待辦：' + L.slice(1).join(' ') : '');
+  return nextBox(health(p).k === 'red' ? 'warn' : 'todo', L[0], L.length > 1 ? '其他待辦：' + L.slice(1).join(' ') : '');
 }
 function appStage(a) {
   if (a.status !== 'submitted') return '';
@@ -1446,7 +1447,7 @@ async function reloadProject(code) {
   const i = PROJ.findIndex(x => x.code === code); if (i >= 0) PROJ[i] = data; else PROJ.push(data);
   return data;
 }
-async function loadFlow(d, p) {
+async function loadFlow(d, p, opt = {}) {
   const box = $('#flow', d), ro = !canManage(), closed = done(p.final_done);
   const { data: ups } = await sb.from('uploads').select('id,kind,file_name,size_bytes,storage_path,uploaded_at,received_at,returned_at,return_note,deleted_at').eq('project_code', p.code).neq('kind', 'chat').is('deleted_at', null).order('uploaded_at');
   const r = p.ext_request;
@@ -1463,10 +1464,12 @@ async function loadFlow(d, p) {
       ${ro ? '' : `<div class="row" style="margin-top:10px"><button class="btn small" id="xa">核准展延</button><button class="btn small ghost" id="xr">退回</button></div>`}`
       : r ? `<h4 class="sec-h">展延申請</h4><p style="margin:0">${r.status === 'approved' ? '<span class="pill ok">已核准</span>' : '<span class="pill bad">未核准</span>'} 申請延至 ${esc(r.end)}${r.note ? `・${esc(r.note)}` : ''}</p>` : ''}
     ${!ro && !closed ? `<h4 class="sec-h">結案</h4><div class="row"><button class="btn small ghost" id="cz">確認結案</button><span class="hint">成果報告收件、經費核銷完成後再結案；結案後主持人會收到通知，公開頁顯示「已結案」。</span></div>` : closed ? '<h4 class="sec-h">結案</h4><p style="margin:0"><span class="pill ok">已結案</span></p>' : ''}
-    <h4 class="sec-h">投稿與發表</h4><div id="pubs"></div>
-    <h4 class="sec-h">留言</h4><div id="th"></div>`;
-  messageThread($('#th', d), p.code, { canPost: ME.role !== 'supervisor' });
-  pubEditor($('#pubs', d), p.code, p.detail?.pubs || [], canManage(), pubs => { p.detail = Object.assign({}, p.detail, { pubs }); });
+    ${opt.only ? '' : `<h4 class="sec-h">投稿與發表</h4><div id="pubs"></div>
+    <h4 class="sec-h">留言</h4><div id="th"></div>`}`;
+  if (!opt.only) {
+    messageThread($('#th', d), p.code, { canPost: ME.role !== 'supervisor' });
+    pubEditor($('#pubs', d), p.code, p.detail?.pubs || [], canManage(), pubs => { p.detail = Object.assign({}, p.detail, { pubs }); });
+  }
   box.onclick = async e => {
     const dl = e.target.closest('[data-dl]'); if (dl) return downloadFile(dl.dataset.dl, dl.dataset.name);
     const rv = e.target.closest('[data-rv]');
@@ -1478,20 +1481,20 @@ async function loadFlow(d, p) {
       const { error } = await sb.rpc('review_upload', { p_id: rv.dataset.id, p_ok: ok, p_note: note || null });
       if (error) { rv.disabled = false; return toast(errText(error)); }
       toast(ok ? '已確認收件，並通知主持人' : '已退回，並通知主持人');
-      return loadFlow(d, await reloadProject(p.code));
+      return d.close ? loadFlow(d, await reloadProject(p.code), opt) : (await reloadProject(p.code), openWork(p.code, 'files'));
     }
     if (e.target.id === 'xa') {
       const fd = prompt(`核准展延至 ${r.end}。\n要同時調整成果報告期限嗎？請輸入新的期限（例：116/8/31），不調整請留空：`, p.final_due || '');
       if (fd === null) return;
       const { error } = await sb.rpc('decide_extension', { p_code: p.code, p_approve: true, p_note: null, p_final_due: fd.trim() || null });
       if (error) return toast(errText(error));
-      toast('已核准展延，執行期限已更新'); PROJ = []; await ensureProj(); return d.close(), projDetail(p.code);
+      toast('已核准展延，執行期限已更新'); PROJ = []; await ensureProj(); return d.close ? (d.close(), projDetail(p.code)) : openWork(p.code, 'files');
     }
     if (e.target.id === 'xr') {
       const note = prompt('請說明不核准的原因（會通知主持人）：'); if (!note) return;
       const { error } = await sb.rpc('decide_extension', { p_code: p.code, p_approve: false, p_note: note });
       if (error) return toast(errText(error));
-      toast('已退回展延申請'); return loadFlow(d, await reloadProject(p.code));
+      toast('已退回展延申請'); return d.close ? loadFlow(d, await reloadProject(p.code), opt) : (await reloadProject(p.code), openWork(p.code, 'files'));
     }
     if (e.target.id === 'cz') {
       if (!(ups || []).some(u => u.kind === 'final' && u.received_at) && !p.detail?.reports?.final &&
@@ -1499,7 +1502,7 @@ async function loadFlow(d, p) {
       if (!confirm(`確定將「${p.name}」結案嗎？`)) return;
       const { error } = await sb.rpc('close_project', { p_code: p.code });
       if (error) return toast(errText(error));
-      toast('已結案'); return loadFlow(d, await reloadProject(p.code));
+      toast('已結案'); return d.close ? loadFlow(d, await reloadProject(p.code), opt) : (await reloadProject(p.code), openWork(p.code, 'files'));
     }
   };
 }
