@@ -1150,6 +1150,52 @@ function rvVerdict(out) {
   }
   return ['審查中', 'mute', `院外已送 ${s.length}／${Math.max(3, out.length)}`];
 }
+/* ---------- 審查異常警示（依現有分派、委員與期間資料判斷） ---------- */
+function rvAlerts() {
+  const cfg = RV.cfg || {}, out = [], t0 = new Date(); t0.setHours(0, 0, 0, 0);
+  const dd = (d) => d ? Math.round((new Date(d + 'T00:00:00') - t0) / 864e5) : null;   // 距今天數（負數＝已過）
+  const KN = { in: '院內', out: '院外' }, NEED = { in: 2, out: 3 };
+  const started = (k) => cfg[k + '_from'] && dd(cfg[k + '_from']) <= 0;
+  const lvl = (k) => started(k) ? 'red' : 'yellow';
+  const tl = (a) => `#${a.id}「${a.title}」`;
+  RV.list.forEach(a => {
+    ['in', 'out'].forEach(k => {
+      const ok = a.assign.filter(x => x.kind === k && !x.avoid && !rvStopped(x)).length;
+      if (ok < NEED[k]) out.push({ l: lvl(k), app: a.id, t: `${KN[k]}委員不足`, d: `${tl(a)}：有效分派 ${ok} 位，需要 ${NEED[k]} 位${started(k) ? '（審查已開始）' : ''}` });
+    });
+    const ids = a.assign.map(x => x.reviewer_id), dup = [...new Set(ids.filter((x, i) => ids.indexOf(x) !== i))];
+    dup.forEach(r => out.push({ l: 'red', app: a.id, t: '同一位委員重複分派', d: `${tl(a)}：${a.assign.find(x => x.reviewer_id === r).name} 被分派了 ${ids.filter(x => x === r).length} 次` }));
+    ['in', 'out'].forEach(k => {
+      const sc = a.assign.filter(x => x.kind === k && x.submitted_at && x.total != null).map(x => +x.total);
+      if (sc.length >= 2 && Math.max(...sc) - Math.min(...sc) >= 20) out.push({ l: 'yellow', app: a.id, t: '委員分數差距過大，建議複核', d: `${tl(a)}：${KN[k]}最高 ${Math.max(...sc)} 分、最低 ${Math.min(...sc)} 分（差 ${Math.max(...sc) - Math.min(...sc)} 分）` });
+    });
+    a.assign.filter(x => (x.revisions || []).length).forEach(x => {
+      const r = x.revisions, last = r[r.length - 1];
+      out.push({ l: 'yellow', app: a.id, t: '送出後又修改評分', d: `${tl(a)}：${x.name} 送出後修改 ${r.length} 次，最近一次 ${last.from ?? '—'} → ${last.to ?? '—'} 分（${when(last.at)}）` });
+    });
+  });
+  ['in', 'out'].forEach(k => {
+    const rs = RV.revs.filter(r => r.kind === k && r.active && r.n > 0);
+    const noAgree = rs.filter(r => !r.agreed_at), noLink = rs.filter(r => !r.has_link);
+    if (noLink.length) out.push({ l: lvl(k), t: `${KN[k]}委員還沒有專屬連結`, d: `${noLink.map(r => r.name).join('、')}：已分派案件，但還沒產生連結，委員無法進入審查` });
+    if (noAgree.length) out.push({ l: lvl(k), t: `${KN[k]}委員尚未完成利益迴避聲明`, d: `${noAgree.map(r => r.name).join('、')}：完成聲明前不能評分` });
+    const to = cfg[k + '_to'], left = dd(to);
+    if (to && left != null && left <= 3) {
+      const pend = RV.list.flatMap(a => a.assign.filter(x => x.kind === k && !x.avoid && !x.submitted_at && !rvStopped(x)));
+      if (pend.length) out.push({ l: left < 0 ? 'red' : 'yellow', t: left < 0 ? `${KN[k]}審查已截止，仍有未送出` : `${KN[k]}審查即將截止（剩 ${left} 天）`,
+        d: `${md(to)} 截止，還有 ${pend.length} 件未送出：${[...new Set(pend.map(x => x.name))].join('、')}${left < 0 ? '。截止後委員無法再送出，請聯繫委員或延長期間' : ''}` });
+    }
+  });
+  return out.sort((a, b) => (a.l === b.l ? 0 : a.l === 'red' ? -1 : 1));
+}
+function rvAlertBox() {
+  const al = rvAlerts();
+  if (!RV.list.length) return '';
+  if (!al.length) return '<div class="banner ok" style="margin:0 0 12px">✓ 目前沒有審查異常：分派人數足夠、委員都已完成聲明，也沒有逾期或分數異常。</div>';
+  const r = al.filter(x => x.l === 'red').length, y = al.length - r;
+  return `<div class="card ralerts" style="margin:0 0 12px;padding:14px 18px"><h3 style="margin:0 0 8px;font-size:16px">審查異常警示 ${r ? `<span class="hp red"><i></i>${r} 項需處理</span>` : ''} ${y ? `<span class="hp yellow"><i></i>${y} 項請留意</span>` : ''}</h3>
+    <ul class="todo">${al.map(x => `<li ${x.app ? `tabindex="0" role="button" data-goapp="${x.app}" style="cursor:pointer"` : ''}><span class="hp ${x.l}"><i></i>${x.l === 'red' ? '需處理' : '請留意'}</span><b>${esc(x.t)}</b><span>${esc(x.d)}</span></li>`).join('')}</ul></div>`;
+}
 async function loadRev() {
   const v = $('#v-rev'); v.innerHTML = '<div class="loading">載入中…</div>';
   const [p, r, c] = await Promise.all([sb.rpc('review_progress'), sb.rpc('list_reviewers'), sb.rpc('review_cfg')]);
@@ -1174,6 +1220,7 @@ async function loadRev() {
       <span class="pill">① 行政審查通過 ${rows.length} 件</span> <span class="pill">② 院內審查 ${cfg.in_from ? md(cfg.in_from) + '–' + md(cfg.in_to) : '未設定期間'}</span> <span class="pill">③ 院外審查 ${cfg.out_from ? md(cfg.out_from) + '–' + md(cfg.out_to) : '未設定期間'}</span></div>
       ${canManage() ? '<button class="btn small ghost" id="rvCfg">設定審查期間</button>' : ''}</div>
     ${todo ? `<div class="banner warn" style="margin:0 0 12px"><b>有 ${todo} 位委員需要換人</b>（迴避或已停用）。點橘色格子就能直接換人。</div>` : ''}
+    ${rvAlertBox()}
     <div class="stiles">${[['審查中', ''], ['建議通過', ''], ['建議不通過', ''], ['需您決定', 'orange']].map(([k, c]) => `<div class="stile ${c}"><b>${cnt(k)}</b><span>${k}</span></div>`).join('')}</div>
     <div class="banner info" style="margin:12px 0"><b>通過條件（附件二）只看院外</b>：院外委員平均 75 分以上，且過半數委員給 75 分以上。任一位低於 70 分，可增聘委員或由主管議決。<b>院內分數僅供教學部參考</b>。</div>
     <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">
@@ -1198,6 +1245,8 @@ async function loadRev() {
   if (!canManage()) return;
   $('#rvCfg').onclick = rvCfgDlg;
   $('#rvAdd').onclick = () => reviewerDlg({});
+  v.querySelectorAll('[data-goapp]').forEach(li => { const go = () => { const tr = v.querySelector(`tr[data-app="${li.dataset.goapp}"]`); if (!tr) return; tr.scrollIntoView({ behavior: 'smooth', block: 'center' }); tr.classList.add('flash'); setTimeout(() => tr.classList.remove('flash'), 1800); };
+    li.onclick = go; li.onkeydown = e => { if (e.key === 'Enter') go(); }; });
   const saveShare = async () => { const p = Object.assign({}, RV.cfg, { share_inner: $('#shIn').checked, share_scores: $('#shIn').checked && $('#shSc').checked }); const { error } = await sb.rpc('set_review_cfg', { p }); if (error) return toast(errText(error)); toast('已更新'); loadRev(); };
   $('#shIn').onchange = saveShare; $('#shSc').onchange = saveShare;
   v.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => reviewerDlg(RV.revs.find(x => x.id === b.dataset.edit)));

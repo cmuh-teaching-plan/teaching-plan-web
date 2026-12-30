@@ -257,3 +257,5 @@ details.chat>summary::after{white-space:nowrap}
 .farr{align-self:center;font-style:normal;color:#9AA5B1;font-size:22px}
 @media (max-width:800px){.hgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.farr{display:none}}
 .tw th{white-space:nowrap}.hwhy{max-width:170px}
+tr.flash td{background:#FFF1D6!important;transition:background .3s}
+.ralerts .todo li{align-items:flex-start}.ralerts .todo li b{white-space:nowrap}
