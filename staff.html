@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>教學部後台｜全院教學研究計畫查詢系統</title><link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=1230e">
+<link rel="stylesheet" href="style.css?v=1230f">
 <style>
 .filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin:0 0 14px}
 @media (max-width:700px){.filters{grid-template-columns:1fr}}
@@ -15,7 +15,7 @@
 .pv{max-height:46vh}
 td.bad{color:var(--red);font-weight:700}
 .detail{font-size:12.5px;color:var(--onv);max-width:420px;word-break:break-all}
-</style><link rel="stylesheet" href="theme.css?v=1230e">
+</style><link rel="stylesheet" href="theme.css?v=1230f">
 </head><body>
 <header class="top"><div class="in">
   <a class="brand" href="staff.html">教學部後台・教學改進計畫</a>
@@ -47,12 +47,12 @@ td.bad{color:var(--red);font-weight:700}
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="common.js?v=1230e"></script>
-<script src="mail.js?v=1230e"></script>
-<script src="docs.js?v=1230e"></script>
-<script src="report.js?v=1230e"></script>
-<script src="table-sort.js?v=1230e"></script>
-<script src="roster-match.js?v=1230e"></script>
+<script src="common.js?v=1230f"></script>
+<script src="mail.js?v=1230f"></script>
+<script src="docs.js?v=1230f"></script>
+<script src="report.js?v=1230f"></script>
+<script src="table-sort.js?v=1230f"></script>
+<script src="roster-match.js?v=1230f"></script>
 <script>
 let ME, STAFF = [], PROJ = [], SCORE_CTX = null;
 const staffName = id => { const s = STAFF.find(x => x.user_id === id); return s ? s.name + (s.active ? '' : '（已停用）') : '—'; };
@@ -84,22 +84,34 @@ $$('.tabs button').forEach(b => b.onclick = () => show(b.dataset.t));
 /* ---------- 交接儀表板 ---------- */
 async function loadDash() {
   const v = $('#v-dash'); v.innerHTML = '<div class="loading">載入中…</div>';
-  const [{ data: s, error }, { count: mine }, , , { data: apps }] = await Promise.all([
+  const [{ data: s, error }, { count: mine }, , , { data: apps }, { data: rvp }, { data: rvs }] = await Promise.all([
     sb.rpc('handover_summary'),
     sb.from('projects').select('code', { count: 'exact', head: true }).eq('case_officer', ME.user.id),
     ensureProj(true), loadOverviewData(),
-    sb.from('applications').select('id,status,accepted_at,admin_review').eq('status', 'submitted')
+    sb.from('applications').select('id,status,accepted_at,admin_review').eq('status', 'submitted'),
+    sb.rpc('review_progress'), sb.rpc('list_reviewers')
   ]);
   if (error) { v.innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
   const H = PROJ.map(p => ({ p, h: health(p) }));
   const hc = k => H.filter(x => x.h.k === k).length;
   const ap = apps || [], ar = a => a.admin_review || {};
+  // 委員審查依實際分派與送出狀況判斷：院內需 2 位、院外需 3 位有效委員（迴避、已停用的不算）
+  const offRv = new Set((rvs || []).filter(r => !r.active).map(r => r.id));
+  const rvState = (id) => {
+    const r = (rvp || []).find(x => x.id === id), as = (r ? r.assign : []).filter(x => !x.avoid && !offRv.has(x.reviewer_id));
+    const n = k => as.filter(x => x.kind === k).length, sent = k => as.filter(x => x.kind === k && x.submitted_at).length;
+    if (n('in') < 2 || n('out') < 3) return 'assign';
+    return sent('in') >= 2 && sent('out') >= 3 ? 'decide' : 'review';
+  };
+  const passed = ap.filter(a => ar(a).result === 'pass');
   const stages = [
-    ['待受理', ap.filter(a => !a.accepted_at).length, 'app'],
-    ['計畫書與行政審查', ap.filter(a => a.accepted_at && ar(a).result !== 'pass').length, 'app'],
-    ['委員審查', ap.filter(a => ar(a).result === 'pass').length, 'app'],
-    ['執行中', PROJ.filter(p => !(OV[p.code] || {}).closed).length, 'open'],
-    ['已結案', hc('done'), 'done']];
+    ['待受理', ap.filter(a => !a.accepted_at).length, 'app', '申請表已送出，等教學部受理'],
+    ['行政審查中', ap.filter(a => a.accepted_at && ar(a).result !== 'pass').length, 'app', '等計畫書、收件、行政審查或補件'],
+    ['待分派委員', passed.filter(a => rvState(a.id) === 'assign').length, 'rev', '行政審查通過，委員還沒分派足額'],
+    ['委員審查中', passed.filter(a => rvState(a.id) === 'review').length, 'rev', '已分派，委員尚未全部送出'],
+    ['待核定', passed.filter(a => rvState(a.id) === 'decide').length, 'app', '委員都已送出，等您決定'],
+    ['執行中', PROJ.filter(p => !(OV[p.code] || {}).closed).length, 'open', '已核定、尚未結案'],
+    ['已結案', hc('done'), 'done', '']];
   const st = (n, label, cls, go) => `<button type="button" class="stat stbtn ${n > 0 ? cls : 'ok'}" data-go="${go}"><b>${n}</b><span>${label}</span><em>查看 →</em></button>`;
   const watch = H.filter(x => x.h.k === 'red').concat(H.filter(x => x.h.k === 'yellow')).slice(0, 10);
   v.innerHTML = `
@@ -115,8 +127,8 @@ async function loadDash() {
         <span class="muted" style="margin-left:auto;font-size:12.5px">${esc(staffName(p.case_officer))}</span></li>`).join('')}</ul>
       ${hc('red') + hc('yellow') > watch.length ? `<button class="linkbtn" data-go="attn" style="margin-top:8px">查看全部 ${hc('red') + hc('yellow')} 件 →</button>` : ''}</div>` : ''}
     <h2 style="margin:26px 0 12px;font-size:20px">計畫流程</h2>
-    <div class="flow">${stages.map(([t, n, go], i) => `<button type="button" class="fstep s${i + 1}" data-go="${go}"><b>${n}</b><span>${t}</span></button>`).join('<i class="farr" aria-hidden="true">›</i>')}</div>
-    <p class="hint" style="margin:6px 0 0">前三段是今年送出、尚未核定的申請案；後兩段是已核定的計畫。點一下會開啟對應的清單。</p>
+    <div class="flow">${stages.map(([t, n, go, tip], i) => `<button type="button" class="fstep s${i + 1}" data-go="${go}" title="${esc(tip)}"><b>${n}</b><span>${t}</span></button>`).join('<i class="farr" aria-hidden="true">›</i>')}</div>
+    <p class="hint" style="margin:6px 0 0">前五段是今年送出、尚未核定的申請案；後兩段是已核定的計畫。委員審查以院內 2 位、院外 3 位有效委員為準。滑鼠移到格子上看說明，點一下開啟對應的清單。</p>
     <h2 style="margin:26px 0 12px;font-size:20px">需要處理的事項</h2>
     <div class="grid g4">
       ${st(s.pending_applications, '待審申請案', 'warn', 'app')}
@@ -154,7 +166,7 @@ async function loadDash() {
     <p class="hint" style="margin-top:18px">新承辦人接手時：請系統管理者在「人員」新增帳號並轉移計畫；所有計畫、附件、留言與操作紀錄都會保留。</p>`;
   const go = async e => { const li = e.target.closest('li[data-code]'); if (!li) return; await ensureProj(); projDetail(li.dataset.code); };
   ['#todo', '#watch'].forEach(id => { const el = $(id); if (el) { el.onclick = go; el.onkeydown = e => { if (e.key === 'Enter') go(e); }; } });
-  v.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { const g = b.dataset.go; if (g === 'app') { AF = 'submitted'; show('apps'); } else goProj(g); });
+  v.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { const g = b.dataset.go; if (g === 'app') { AF = 'submitted'; show('apps'); } else if (g === 'rev') show('rev'); else goProj(g); });
   $('#hx').onclick = exportHandover;
   if ($('#rp')) { $('#rp').onclick = () => reportPrint($('#ry').value); $('#rx').onclick = () => reportExcel($('#ry').value, $('#rx')); }
   if ($('#bk')) $('#bk').onclick = exportBackup;
@@ -223,7 +235,7 @@ async function loadOverviewData() {
 }
 /* ---------- 計畫健康度：異常（紅）／注意（黃）／正常（綠）／已結案 ----------
    異常：報告逾期、經費超支、沒有啟用中的承辦人
-   注意：30 天內到期、展延待審、檔案待收件、未讀留言、經費用到 9 成、結案前 90 天經費使用不到 3 成 */
+   注意：30 天內到期、展延待審、檔案待收件、未讀留言、經費用到 9 成、結案前 90 天經費使用不到 3 成、核銷未對應編列項目 */
 const HEALTH = { red: ['異常', 'bad'], yellow: ['注意', 'warn'], green: ['正常', 'ok'], done: ['已結案', 'mute'] };
 function health(p) {
   const o = OV[p.code] || {};
@@ -242,6 +254,10 @@ function health(p) {
   if (o.uploads_pending) w.push(`${o.uploads_pending} 個檔案待收件`);
   if (UNREAD[p.code]) w.push(`${UNREAD[p.code]} 則未讀留言`);
   if (cap && paid <= cap && paid / cap >= 0.9) w.push(`經費已用 ${Math.round(paid / cap * 100)}%`);
+  if (f && (f.claims || []).length) {
+    const names = new Set((f.items || []).map(i => i.name)), orphan = f.claims.filter(c => !names.has(c.item)).reduce((a, c) => a + Number(c.amount), 0);
+    if (orphan) w.push(`核銷有 ${money(orphan)} 元未對應編列項目`);
+  }
   const endS = p.ext && rocDate(String(p.ext).split(/[～~-]/).pop().trim()) ? String(p.ext).split(/[～~-]/).pop().trim() : p.end_roc;
   const de = daysLeft(endS);
   if (cap && de != null && de >= 0 && de <= 90 && paid / cap < 0.3) w.push(`距執行結束 ${de} 天，經費只用 ${Math.round(paid / cap * 100)}%`);

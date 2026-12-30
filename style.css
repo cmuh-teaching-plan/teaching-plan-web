@@ -283,3 +283,5 @@ th.sth[aria-sort=ascending]::after{content:'▲';margin-left:3px}th.sth[aria-sor
 .nextstep.warn{background:#FFF1E0;border-color:#F0C9A0}.nextstep.warn>b{background:#C25E00}
 .nextstep.done{background:#EEF1F4;border-color:#D9E2EC}.nextstep.done>b{background:#7A8796}
 .nextstep{flex-direction:row!important}.nextstep>b{display:inline-block!important;width:auto!important}.nextstep>span{flex:1;min-width:0;display:block}
+.fstep.s6{background:#E3F3EC}.fstep.s7{background:#EEF1F4}.fstep.s4{background:#F4F0FB}.fstep.s5{background:#FFF1E0}
+.fstep{min-width:110px}
