@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>教學部後台｜全院教學研究計畫查詢系統</title><link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=1230d">
+<link rel="stylesheet" href="style.css?v=1230e">
 <style>
 .filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin:0 0 14px}
 @media (max-width:700px){.filters{grid-template-columns:1fr}}
@@ -15,7 +15,7 @@
 .pv{max-height:46vh}
 td.bad{color:var(--red);font-weight:700}
 .detail{font-size:12.5px;color:var(--onv);max-width:420px;word-break:break-all}
-</style><link rel="stylesheet" href="theme.css?v=1230d">
+</style><link rel="stylesheet" href="theme.css?v=1230e">
 </head><body>
 <header class="top"><div class="in">
   <a class="brand" href="staff.html">教學部後台・教學改進計畫</a>
@@ -47,12 +47,12 @@ td.bad{color:var(--red);font-weight:700}
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="common.js?v=1230d"></script>
-<script src="mail.js?v=1230d"></script>
-<script src="docs.js?v=1230d"></script>
-<script src="report.js?v=1230d"></script>
-<script src="table-sort.js?v=1230d"></script>
-<script src="roster-match.js?v=1230d"></script>
+<script src="common.js?v=1230e"></script>
+<script src="mail.js?v=1230e"></script>
+<script src="docs.js?v=1230e"></script>
+<script src="report.js?v=1230e"></script>
+<script src="table-sort.js?v=1230e"></script>
+<script src="roster-match.js?v=1230e"></script>
 <script>
 let ME, STAFF = [], PROJ = [], SCORE_CTX = null;
 const staffName = id => { const s = STAFF.find(x => x.user_id === id); return s ? s.name + (s.active ? '' : '（已停用）') : '—'; };
@@ -446,6 +446,7 @@ function projDetail(code) {
   const d = openDialog(`
     <p class="muted" style="margin:0">${esc(p.code)}・${esc(p.year || '')} 年度</p>
     <h3>${esc(p.name)}</h3>
+    ${projNext(p)}
     <dl class="kv" style="margin-top:14px">
       <dt>主持人</dt><dd>${esc(p.pi_name || '')}（${esc(p.pi_emp || '')}）・${esc(p.unit || '')}${p.pi_emp && canManage() ? ` <a class="linkbtn" href="pi.html?as=${encodeURIComponent(p.pi_emp)}" target="_blank" rel="noopener">檢視主持人畫面</a>` : ''}${(p.co_pi_emps || []).length ? `<br><span class="muted">共同主持人：${p.co_pi_emps.map(esc).join('、')}</span>` : ''}</dd>
       <dt>核定金額</dt><dd>${money(p.budget)} 元</dd>
@@ -1015,6 +1016,46 @@ async function loadApps() {
   $('#at2').onclick = open; $('#at2').onkeydown = e => { if (e.key === 'Enter') open(e); };
 }
 let APPFILES = [], CYC = {};
+/* ---------- 「下一步」提示：讓承辦人不用記流程 ---------- */
+const nextBox = (k, t, more) => `<div class="nextstep ${k}" role="status"><b>${k === 'done' ? '目前狀態' : '下一步'}</b><span>${esc(t)}${more ? `<small>${esc(more)}</small>` : ''}</span></div>`;
+async function appNext(a) {
+  const ar = a.admin_review || {}, fs = APPFILES.filter(f => f.application_id === a.id);
+  if (a.status === 'approved') return nextBox('done', `已核定${a.project_code ? '，計畫編號 ' + a.project_code : ''}。後續請到「計畫總覽」追蹤報告與經費。`);
+  if (a.status === 'rejected') return nextBox('done', '本案未核定，已結束。');
+  if (a.status !== 'submitted') return '';
+  let t;
+  if (!a.accepted_at) t = '確認申請資格與資料無誤後，按下方「受理並開通」，系統會寄信請申請人開通帳號。';
+  else if (!fs.length) t = `等待申請人上傳完整計畫書${CYC.proposal_to ? `（${md(CYC.proposal_to)} 截止）` : ''}；截止前系統會自動寄提醒信。`;
+  else if (ar.result === 'fix' && !ar.resubmitted_at) t = `等待申請人補件${ar.fix_due ? `（${md(ar.fix_due)} 前）` : ''}。`;
+  else if (ar.result === 'fix') t = '申請人已補件：確認新檔案後，重新完成下方行政審查。';
+  else if (ar.result === 'fail') t = '行政審查未通過：可按「不核定」結束本案，系統會寄信通知申請人。';
+  else if (fs.some(f => !f.received_at && !f.returned_at)) t = '確認計畫書收件，並完成下方行政審查（格式、經費、附件、資格）。';
+  else if (ar.result !== 'pass') t = '完成下方行政審查：通過就送委員審查，不完整就退回補件。';
+  else {
+    const { data } = await sb.rpc('review_progress');
+    const r = (data || []).find(x => x.id === a.id) || { assign: [] };
+    const ok = k => r.assign.filter(x => x.kind === k && !x.avoid).length, sent = k => r.assign.filter(x => x.kind === k && !x.avoid && x.submitted_at).length;
+    if (ok('in') < 2 || ok('out') < 3) t = `到「審查分派與進度」分派委員：目前院內 ${ok('in')}／2 位、院外 ${ok('out')}／3 位。`;
+    else if (sent('in') < 2 || sent('out') < 3) t = `等待委員送出評分：院內 ${sent('in')}／2、院外 ${sent('out')}／3。`;
+    else t = '委員都已送出：依院外委員分數決定「核定」或「不核定」。';
+  }
+  return nextBox('todo', t);
+}
+function projNext(p) {
+  const o = OV[p.code] || {};
+  if (o.closed || done(p.final_done)) return nextBox('done', '已結案，沒有待辦事項。');
+  const L = [];
+  if (!STAFF.some(x => x.user_id === p.case_officer && x.active)) L.push('先在下方指定承辦人。');
+  if (o.ext_status === 'pending' || (p.ext_request && p.ext_request.status === 'pending')) L.push('審查主持人的展延申請（下方「展延申請」）。');
+  if (o.uploads_pending) L.push(`確認主持人上傳的 ${o.uploads_pending} 個檔案：收件或退回。`);
+  if (UNREAD[p.code]) L.push(`回覆主持人的 ${UNREAD[p.code]} 則留言。`);
+  const di = daysLeft(o.interim_due), df = daysLeft(o.final_due);
+  if (!o.interim_done && di != null) L.push(di < 0 ? `期中報告已逾期 ${-di} 天：可在「計畫總覽」勾選後按「提醒主持人」催繳。` : `期中報告 ${o.interim_due} 到期（剩 ${di} 天）。`);
+  else if (!o.final_sent && df != null) L.push(df < 0 ? `成果報告已逾期 ${-df} 天：可在「計畫總覽」勾選後按「提醒主持人」催繳。` : `成果報告 ${o.final_due} 到期（剩 ${df} 天）。`);
+  else if (o.final_sent) L.push('成果報告已繳：確認收件與經費核銷完成後，按下方「確認結案」。');
+  if (!L.length) return nextBox('todo', '依進度執行中，目前沒有需要處理的事。');
+  return nextBox(L.length && /逾期|指定承辦人/.test(L[0]) ? 'warn' : 'todo', L[0], L.length > 1 ? '其他待辦：' + L.slice(1).join(' ') : '');
+}
 function appStage(a) {
   if (a.status !== 'submitted') return '';
   const fs = APPFILES.filter(f => f.application_id === a.id), ar = a.admin_review || {};
@@ -1107,8 +1148,10 @@ async function appDlg(a) {
   const el = [...eligFor(a.applicant_emp, '主持人'), ...co.flatMap((c, i) => eligFor(c.emp, `共同主持人 ${i + 1}`))];
   const sim = similarProjects(a.title, PROJ);
   const inRoster = await sb.rpc('roster_overview').then(r => (r.data || []).find(x => x.emp === a.applicant_emp));
+  const nx = await appNext(a);
   const d = openDialog(`<p class="muted" style="margin:0">申請案 #${a.id}・${a.source === 'public' ? '免登入送出' : '登入申請'}・${when(a.submitted_at || a.created_at)}</p>
     <h3>${esc(a.title)}</h3>
+    ${nx}
     <dl class="kv" style="margin-top:12px">
       <dt>計畫主持人</dt><dd>${esc(a.name)}（${esc(a.applicant_emp)}）${inRoster ? (inRoster.activated ? ' <span class="pill ok">已開通帳號</span>' : ' <span class="pill mute">在名冊、未開通</span>') : ' <span class="pill warn">不在名冊（核定後自動加入）</span>'}</dd>
       <dt>聯絡</dt><dd>${esc(a.mail || '')}／${esc(a.tel || '')}</dd>
