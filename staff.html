@@ -57,6 +57,7 @@ td.bad{color:var(--red);font-weight:700}
 <script src="common.js?v=1230c"></script>
 <script src="mail.js?v=1230c"></script>
 <script src="docs.js?v=1230c"></script>
+<script src="report.js?v=1230c"></script>
 <script src="roster-match.js?v=1230c"></script>
 <script>
 let ME, STAFF = [], PROJ = [], SCORE_CTX = null;
@@ -129,6 +130,15 @@ async function loadDash() {
       <div class="stat ${s.sysadmin_warning ? 'warn' : 'ok'}"><b>${s.active_sysadmins}</b><span>啟用中的系統管理者（建議至少 2 位）</span></div>
       <div class="stat ${s.projects_without_officer ? 'alert' : 'ok'}"><b>${s.projects_without_officer}</b><span>沒有承辦人的計畫</span></div>
     </div>
+    <h2 style="margin:26px 0 12px;font-size:20px">年度管理報表</h2>
+    <div class="card" style="padding:16px 18px">
+      <div class="row" style="align-items:flex-end">
+        <div style="min-width:140px"><label for="ry" style="margin-top:0">報表年度</label><select id="ry">${[...new Set(PROJ.filter(p => !/^TEST-/i.test(p.code)).map(p => p.year).filter(Boolean))].sort().reverse().map(y => `<option>${esc(y)}</option>`).join('')}</select></div>
+        <button class="btn" id="rp">一頁式摘要（可列印／存 PDF）</button>
+        <button class="btn ghost" id="rx">下載 Excel 報表</button>
+      </div>
+      <p class="hint" style="margin:10px 0 0">一頁式摘要：重點指標、健康度、各單位與類別統計、近 5 年比較，適合給主管或放進會議資料。<br>Excel 報表：摘要、歷年比較、依單位、依類別與主題、計畫明細、成果發表共 6 個工作表。報表含審查分數，屬教學部內部資料。</p>
+    </div>
     <h2 style="margin:26px 0 12px;font-size:20px">交接與備份</h2>
     <div class="row">
       <button class="btn" id="hx">匯出交接清單（Excel）</button>
@@ -140,6 +150,7 @@ async function loadDash() {
   ['#todo', '#watch'].forEach(id => { const el = $(id); if (el) { el.onclick = go; el.onkeydown = e => { if (e.key === 'Enter') go(e); }; } });
   v.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { const g = b.dataset.go; if (g === 'app') { AF = 'submitted'; show('apps'); } else goProj(g); });
   $('#hx').onclick = exportHandover;
+  if ($('#rp')) { $('#rp').onclick = () => reportPrint($('#ry').value); $('#rx').onclick = () => reportExcel($('#ry').value, $('#rx')); }
   if ($('#bk')) $('#bk').onclick = exportBackup;
 }
 async function ensureProj(force) {
