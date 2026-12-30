@@ -235,3 +235,25 @@ details.chat[open]>summary::after{content:'收合 ▲'}
 details.chat>summary small{font-weight:400;font-size:13px;color:var(--onv)}
 details.chat>summary{flex-wrap:wrap}details.chat>summary small{order:3;flex-basis:100%;margin-top:2px}
 details.chat>summary::after{white-space:nowrap}
+/* 計畫健康度 */
+.hp{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 10px 2px 8px;font-size:12.5px;font-weight:700;white-space:nowrap}
+.hp i{width:9px;height:9px;border-radius:50%;display:inline-block}
+.hp.red{background:#FCE4E4;color:#B42318}.hp.red i{background:#D92D20}
+.hp.yellow{background:#FFF1D6;color:#9A5B00}.hp.yellow i{background:#E8A317}
+.hp.green{background:#DCEFE4;color:#1E7A55}.hp.green i{background:#2E9E6B}
+.hp.done{background:#EEF1F4;color:#52606D}.hp.done i{background:#9AA5B1}
+.hwhy{font-size:12px;color:var(--onv);margin-top:4px;line-height:1.4}
+.hgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.htile{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;background:#fff;border:1px solid var(--line);border-radius:var(--r-md);padding:14px 16px;cursor:pointer;font:inherit;color:var(--on)}
+.htile b{font-size:30px;line-height:1.1}.htile small{font-size:12.5px;color:var(--onv)}
+.htile.red{border-left:5px solid #D92D20}.htile.yellow{border-left:5px solid #E8A317}.htile.green{border-left:5px solid #2E9E6B}.htile.done{border-left:5px solid #9AA5B1}
+.htile:hover,.stbtn:hover,.fstep:hover{box-shadow:0 2px 10px rgba(16,42,67,.08)}
+.htile.red b{color:#B42318}.htile.yellow b{color:#9A5B00}.htile.green b{color:#1E7A55}
+.stbtn{text-align:left;font:inherit;color:inherit;cursor:pointer;position:relative}.stbtn em{position:absolute;right:14px;bottom:12px;font-style:normal;font-size:12px;color:var(--onv)}
+.flow{display:flex;align-items:stretch;gap:6px;flex-wrap:wrap}
+.fstep{flex:1;min-width:120px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:inherit;cursor:pointer;color:var(--on);text-align:left}
+.fstep b{font-size:24px}.fstep span{font-size:13px;color:var(--onv)}
+.fstep.s1{background:#E6F0FA}.fstep.s2{background:#E5F5F7}.fstep.s3{background:#F4F0FB}.fstep.s4{background:#E3F3EC}.fstep.s5{background:#EEF1F4}
+.farr{align-self:center;font-style:normal;color:#9AA5B1;font-size:22px}
+@media (max-width:800px){.hgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.farr{display:none}}
+.tw th{white-space:nowrap}.hwhy{max-width:170px}

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>教學部後台｜全院教學研究計畫查詢系統</title><link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=1230b">
+<link rel="stylesheet" href="style.css?v=1230c">
 <style>
 .filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin:0 0 14px}
 @media (max-width:700px){.filters{grid-template-columns:1fr}}
@@ -15,7 +15,7 @@
 .pv{max-height:46vh}
 td.bad{color:var(--red);font-weight:700}
 .detail{font-size:12.5px;color:var(--onv);max-width:420px;word-break:break-all}
-</style><link rel="stylesheet" href="theme.css?v=1230b">
+</style><link rel="stylesheet" href="theme.css?v=1230c">
 </head><body>
 <header class="top"><div class="in">
   <a class="brand" href="staff.html">教學部後台・教學改進計畫</a>
@@ -54,10 +54,10 @@ td.bad{color:var(--red);font-weight:700}
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="common.js?v=1230b"></script>
-<script src="mail.js?v=1230b"></script>
-<script src="docs.js?v=1230b"></script>
-<script src="roster-match.js?v=1230b"></script>
+<script src="common.js?v=1230c"></script>
+<script src="mail.js?v=1230c"></script>
+<script src="docs.js?v=1230c"></script>
+<script src="roster-match.js?v=1230c"></script>
 <script>
 let ME, STAFF = [], PROJ = [], SCORE_CTX = null;
 const staffName = id => { const s = STAFF.find(x => x.user_id === id); return s ? s.name + (s.active ? '' : '（已停用）') : '—'; };
@@ -77,23 +77,47 @@ $$('.tabs button').forEach(b => b.onclick = () => show(b.dataset.t));
 /* ---------- 交接儀表板 ---------- */
 async function loadDash() {
   const v = $('#v-dash'); v.innerHTML = '<div class="loading">載入中…</div>';
-  const [{ data: s, error }, { count: mine }] = await Promise.all([
+  const [{ data: s, error }, { count: mine }, , , { data: apps }] = await Promise.all([
     sb.rpc('handover_summary'),
-    sb.from('projects').select('code', { count: 'exact', head: true }).eq('case_officer', ME.user.id)
+    sb.from('projects').select('code', { count: 'exact', head: true }).eq('case_officer', ME.user.id),
+    ensureProj(true), loadOverviewData(),
+    sb.from('applications').select('id,status,accepted_at,admin_review').eq('status', 'submitted')
   ]);
   if (error) { v.innerHTML = `<div class="empty">${esc(errText(error))}</div>`; return; }
-  const st = (n, label, cls) => `<div class="stat ${n > 0 ? cls : 'ok'}"><b>${n}</b><span>${label}</span></div>`;
+  const H = PROJ.map(p => ({ p, h: health(p) }));
+  const hc = k => H.filter(x => x.h.k === k).length;
+  const ap = apps || [], ar = a => a.admin_review || {};
+  const stages = [
+    ['待受理', ap.filter(a => !a.accepted_at).length, 'app'],
+    ['計畫書與行政審查', ap.filter(a => a.accepted_at && ar(a).result !== 'pass').length, 'app'],
+    ['委員審查', ap.filter(a => ar(a).result === 'pass').length, 'app'],
+    ['執行中', PROJ.filter(p => !(OV[p.code] || {}).closed).length, 'open'],
+    ['已結案', hc('done'), 'done']];
+  const st = (n, label, cls, go) => `<button type="button" class="stat stbtn ${n > 0 ? cls : 'ok'}" data-go="${go}"><b>${n}</b><span>${label}</span><em>查看 →</em></button>`;
+  const watch = H.filter(x => x.h.k === 'red').concat(H.filter(x => x.h.k === 'yellow')).slice(0, 10);
   v.innerHTML = `
     ${s.sysadmin_warning ? `<div class="banner warn" role="alert"><b>目前只有 ${s.active_sysadmins} 位系統管理者。</b>為了在人員異動時仍能管理系統，請到「人員」新增第二位系統管理者。</div>` : ''}
     ${s.projects_without_officer > 0 ? `<div class="banner warn" role="alert"><b>${s.projects_without_officer} 件計畫沒有啟用中的承辦人</b>（可能是原承辦人已停用）。系統管理者可到「人員」把計畫轉給新承辦人。</div>` : ''}
-    <h2 style="margin:0 0 12px;font-size:20px">需要處理的事項</h2>
+    <h2 style="margin:0 0 12px;font-size:20px">計畫健康度</h2>
+    <div class="hgrid">
+      ${[['red', '逾期、經費超支或沒有承辦人'], ['yellow', '30 天內到期、待處理或經費需留意'], ['green', '依進度執行'], ['done', '已完成結案']].map(([k, d]) =>
+        `<button type="button" class="htile ${k}" data-go="${k}"><span class="hp ${k}"><i aria-hidden="true"></i>${HEALTH[k][0]}</span><b>${hc(k)}</b><small>${d}</small></button>`).join('')}
+    </div>
+    ${watch.length ? `<div class="card" style="margin-top:14px;padding:14px 18px"><h3 style="margin:0 0 8px;font-size:16px">需要關注的計畫（點一下開啟）</h3>
+      <ul class="todo" id="watch">${watch.map(({ p, h }) => `<li tabindex="0" role="button" data-code="${esc(p.code)}" style="cursor:pointer">${healthPill(h)}<b>${esc(p.code)}</b><span>${esc(p.pi_name || '')}・${esc(h.why.join('、'))}</span>
+        <span class="muted" style="margin-left:auto;font-size:12.5px">${esc(staffName(p.case_officer))}</span></li>`).join('')}</ul>
+      ${hc('red') + hc('yellow') > watch.length ? `<button class="linkbtn" data-go="yellow" style="margin-top:8px">查看全部 ${hc('red') + hc('yellow')} 件 →</button>` : ''}</div>` : ''}
+    <h2 style="margin:26px 0 12px;font-size:20px">計畫流程</h2>
+    <div class="flow">${stages.map(([t, n, go], i) => `<button type="button" class="fstep s${i + 1}" data-go="${go}"><b>${n}</b><span>${t}</span></button>`).join('<i class="farr" aria-hidden="true">›</i>')}</div>
+    <p class="hint" style="margin:6px 0 0">前三段是今年送出、尚未核定的申請案；後兩段是已核定的計畫。點一下會開啟對應的清單。</p>
+    <h2 style="margin:26px 0 12px;font-size:20px">需要處理的事項</h2>
     <div class="grid g4">
-      ${st(s.pending_applications, '待審申請案', 'warn')}
-      ${st(s.pending_extensions, '待審展延', 'warn')}
-      ${st(s.overdue_interim, '期中報告逾期', 'alert')}
-      ${st(s.overdue_final, '成果報告逾期', 'alert')}
-      ${st(s.uploads_to_confirm, '上傳待確認收件', 'warn')}
-      ${st(s.unread_messages, '主持人未讀留言', 'warn')}
+      ${st(s.pending_applications, '待審申請案', 'warn', 'app')}
+      ${st(s.pending_extensions, '待審展延', 'warn', 'pending')}
+      ${st(s.overdue_interim, '期中報告逾期', 'alert', 'overdue')}
+      ${st(s.overdue_final, '成果報告逾期', 'alert', 'overdue')}
+      ${st(s.uploads_to_confirm, '上傳待確認收件', 'warn', 'upl')}
+      ${st(s.unread_messages, '主持人未讀留言', 'warn', 'unread')}
     </div>
     ${(s.todo || []).length ? `<h3 style="margin:22px 0 10px;font-size:16px">待辦明細（點一下開啟計畫）</h3>
       <ul class="todo" id="todo">${s.todo.map(t => `<li tabindex="0" role="button" data-code="${esc(t.code)}" style="cursor:pointer">
@@ -112,9 +136,9 @@ async function loadDash() {
     </div>
     <p class="hint">交接清單：每件計畫的承辦人、期限、繳交狀態與待辦，給新承辦人或主管看。${isAdmin() ? '<br>備份：所有資料表（含操作紀錄）存成 Excel 與 JSON 兩份；不含身分證後四碼。上傳的檔案本體存放在雲端檔案空間，不在備份檔內。建議每學期備份一次，存到教學部共用資料夾。' : ''}</p>
     <p class="hint" style="margin-top:18px">新承辦人接手時：請系統管理者在「人員」新增帳號並轉移計畫；所有計畫、附件、留言與操作紀錄都會保留。</p>`;
-  const td = $('#todo');
-  if (td) { const go = async e => { const li = e.target.closest('li[data-code]'); if (!li) return; await ensureProj(); projDetail(li.dataset.code); };
-    td.onclick = go; td.onkeydown = e => { if (e.key === 'Enter') go(e); }; }
+  const go = async e => { const li = e.target.closest('li[data-code]'); if (!li) return; await ensureProj(); projDetail(li.dataset.code); };
+  ['#todo', '#watch'].forEach(id => { const el = $(id); if (el) { el.onclick = go; el.onkeydown = e => { if (e.key === 'Enter') go(e); }; } });
+  v.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { const g = b.dataset.go; if (g === 'app') { AF = 'submitted'; show('apps'); } else goProj(g); });
   $('#hx').onclick = exportHandover;
   if ($('#bk')) $('#bk').onclick = exportBackup;
 }
@@ -173,12 +197,41 @@ async function exportBackup() {
 /* ---------- 計畫 ---------- */
 /* ---------- 計畫總覽：篩選、勾選、批次作業、匯出、新增 ---------- */
 let OV = {}, UNREAD = {}, PF = { q: '', y: '', u: '', o: '', s: '' }, SEL = new Set();
-const OV_STATUS = [['', '全部狀態'], ['overdue', '有逾期'], ['pending', '待審展延'], ['upl', '有待收件檔案'], ['unread', '有未讀留言'], ['ext', '展延中'], ['running', '執行中（無逾期）'], ['done', '已結案']];
+const OV_STATUS = [['', '全部狀態'], ['red', '健康度：異常'], ['yellow', '健康度：注意'], ['green', '健康度：正常'], ['open', '執行中（全部）'], ['overdue', '有逾期'], ['pending', '待審展延'], ['upl', '有待收件檔案'], ['unread', '有未讀留言'], ['ext', '展延中'], ['running', '執行中（無逾期）'], ['done', '已結案']];
 async function loadOverviewData() {
-  const [{ data: ov }, { data: un }] = await Promise.all([sb.rpc('overview_rows'), sb.rpc('my_unread')]);
+  const [{ data: ov }, { data: un }, { data: fin }] = await Promise.all([sb.rpc('overview_rows'), sb.rpc('my_unread'), sb.rpc('finance_overview')]);
   OV = Object.fromEntries((ov || []).map(r => [r.code, r]));
   UNREAD = Object.fromEntries((un || []).map(r => [r.project_code, r.unread]));
+  FIN = Object.fromEntries((fin || []).map(r => [r.code, r]));
 }
+/* ---------- 計畫健康度：異常（紅）／注意（黃）／正常（綠）／已結案 ----------
+   異常：報告逾期、經費超支、沒有啟用中的承辦人
+   注意：30 天內到期、展延待審、檔案待收件、未讀留言、經費用到 9 成、結案前 90 天經費使用不到 3 成 */
+const HEALTH = { red: ['異常', 'bad'], yellow: ['注意', 'warn'], green: ['正常', 'ok'], done: ['已結案', 'mute'] };
+function health(p) {
+  const o = OV[p.code] || {};
+  if (o.closed) return { k: 'done', why: [] };
+  const r = [], w = [];
+  const di = daysLeft(o.interim_due), df = daysLeft(o.final_due);
+  if (!o.interim_done && di != null && di < 0) r.push(`期中報告逾期 ${-di} 天`);
+  if (!o.final_sent && df != null && df < 0) r.push(`成果報告逾期 ${-df} 天`);
+  if (o.overdue && !r.length) r.push('有逾期項目');
+  const f = FIN[p.code], cap = f ? (Number(f.grant_amount) || Number(f.plan) || 0) : 0, paid = f ? Number(f.paid) || 0 : 0;
+  if (cap && paid > cap) r.push(`經費超支 ${money(paid - cap)} 元`);
+  if (!STAFF.some(x => x.user_id === p.case_officer && x.active)) r.push('沒有啟用中的承辦人');
+  if (!o.interim_done && di != null && di >= 0 && di <= 30) w.push(`期中報告剩 ${di} 天`);
+  if (!o.final_sent && df != null && df >= 0 && df <= 30) w.push(`成果報告剩 ${df} 天`);
+  if (o.ext_status === 'pending') w.push('展延待審');
+  if (o.uploads_pending) w.push(`${o.uploads_pending} 個檔案待收件`);
+  if (UNREAD[p.code]) w.push(`${UNREAD[p.code]} 則未讀留言`);
+  if (cap && paid <= cap && paid / cap >= 0.9) w.push(`經費已用 ${Math.round(paid / cap * 100)}%`);
+  const endS = p.ext && rocDate(String(p.ext).split(/[～~-]/).pop().trim()) ? String(p.ext).split(/[～~-]/).pop().trim() : p.end_roc;
+  const de = daysLeft(endS);
+  if (cap && de != null && de >= 0 && de <= 90 && paid / cap < 0.3) w.push(`距執行結束 ${de} 天，經費只用 ${Math.round(paid / cap * 100)}%`);
+  return r.length ? { k: 'red', why: r.concat(w) } : w.length ? { k: 'yellow', why: w } : { k: 'green', why: [] };
+}
+const healthPill = (h) => `<span class="hp ${h.k}"><i aria-hidden="true"></i>${HEALTH[h.k][0]}</span>`;
+function goProj(s) { PF = { q: '', y: '', u: '', o: '', s }; SEL.clear(); show('proj'); }
 function ovRows() {
   const q = PF.q.toLowerCase();
   return PROJ.filter(p => {
@@ -190,7 +243,9 @@ function ovRows() {
     switch (PF.s) {
       case 'overdue': return o.overdue; case 'pending': return o.ext_status === 'pending'; case 'upl': return o.uploads_pending > 0;
       case 'unread': return UNREAD[p.code] > 0; case 'ext': return !!p.ext && !o.closed; case 'running': return !o.closed && !o.overdue;
-      case 'done': return o.closed; default: return true;
+      case 'done': return o.closed; case 'open': return !o.closed;
+      case 'red': case 'yellow': case 'green': return health(p).k === PF.s;
+      default: return true;
     }
   });
 }
@@ -209,6 +264,8 @@ async function loadProj() {
   v.innerHTML = `
     <div class="stiles">
       <button class="stile ${PF.s === '' ? 'sel' : ''}" data-fs=""><b>${PROJ.length}</b><span>全部計畫</span></button>
+      <button class="stile red ${PF.s === 'red' ? 'sel' : ''}" data-fs="red"><b>${PROJ.filter(p => health(p).k === 'red').length}</b><span>健康度：異常</span></button>
+      <button class="stile orange ${PF.s === 'yellow' ? 'sel' : ''}" data-fs="yellow"><b>${PROJ.filter(p => health(p).k === 'yellow').length}</b><span>健康度：注意</span></button>
       <button class="stile red ${PF.s === 'overdue' ? 'sel' : ''}" data-fs="overdue"><b>${cnt('overdue')}</b><span>有逾期</span></button>
       <button class="stile orange ${PF.s === 'pending' ? 'sel' : ''}" data-fs="pending"><b>${cnt('pending')}</b><span>待審展延</span></button>
       <button class="stile orange ${PF.s === 'upl' ? 'sel' : ''}" data-fs="upl"><b>${cnt('upl')}</b><span>有待收件檔案</span></button>
@@ -228,7 +285,7 @@ async function loadProj() {
       <button class="btn small ghost" id="bXls">匯出 Excel</button>
       ${canManage() ? '<button class="btn small" id="bNew">新增計畫</button>' : ''}
     </div>
-    <div class="tw"><table><thead><tr>${canManage() ? '<th><input type="checkbox" id="selAll" aria-label="全選目前列表"></th>' : ''}<th>編號</th><th>計畫名稱</th><th>主持人</th><th>執行期間</th><th>期中報告</th><th>成果報告</th><th>提醒</th><th>審查分數</th><th>承辦人</th></tr></thead><tbody id="pt"></tbody></table></div>
+    <div class="tw"><table><thead><tr>${canManage() ? '<th><input type="checkbox" id="selAll" aria-label="全選目前列表"></th>' : ''}<th>健康度</th><th>編號</th><th>計畫名稱</th><th>主持人</th><th>執行期間</th><th>期中報告</th><th>成果報告</th><th>提醒</th><th>審查分數</th><th>承辦人</th></tr></thead><tbody id="pt"></tbody></table></div>
     <p class="hint">期限未特別設定時，依作業要點計算：期中＝執行滿 6 個月的月底；成果＝次年 9/30（已展延則為展延迄日）；展延申請＝次年 6/30。</p>`;
   const draw = () => {
     const rows = ovRows();
@@ -236,13 +293,14 @@ async function loadProj() {
     $('#selInfo').textContent = SEL.size ? `・已勾選 ${SEL.size} 件` : '';
     $('#pt').innerHTML = rows.map(p => { const o = OV[p.code] || {}; return `<tr class="click" tabindex="0" data-code="${esc(p.code)}">
       ${canManage() ? `<td><input type="checkbox" data-sel="${esc(p.code)}" ${SEL.has(p.code) ? 'checked' : ''} aria-label="勾選 ${esc(p.code)}"></td>` : ''}
+      <td style="min-width:120px;max-width:190px">${(h => `${healthPill(h)}${h.why.length ? `<div class="hwhy" title="${esc(h.why.join('、'))}">${esc(h.why.slice(0, 2).join('、'))}${h.why.length > 2 ? ` 等 ${h.why.length} 項` : ''}</div>` : ''}`)(health(p))}</td>
       <td class="nw">${esc(p.code)}</td><td style="min-width:220px">${esc(p.name)}</td><td class="nw">${esc(p.pi_name || '')}<br><span class="muted">${esc(p.pi_emp || '')}</span></td>
       <td class="nw">${esc(p.start_roc || '')}～${esc(p.end_roc || '')}${p.ext ? `<br><span class="pill warn">展延 ${esc(p.ext)}</span>` : ''}</td>
       <td>${dueCell(o.interim_due, o.interim_done, o.closed)}</td>
       <td>${o.closed ? '<span class="pill ok">已結案</span>' : o.final_sent ? '<span class="pill ok">已繳</span>' : dueCell(o.final_due, false, false)}</td>
       <td>${o.ext_status === 'pending' ? '<span class="pill bad">待審展延</span> ' : ''}${o.uploads_pending ? `<span class="pill warn">待收件 ${o.uploads_pending}</span> ` : ''}${UNREAD[p.code] ? `<span class="badge" title="未讀留言">${UNREAD[p.code]}</span>` : ''}</td>
       <td>${p.detail?.score?.avg ?? '<span class="muted">—</span>'}</td>
-      <td class="nw">${esc(staffName(p.case_officer))}</td></tr>`; }).join('') || '<tr><td colspan="10" class="empty">沒有符合條件的計畫</td></tr>';
+      <td class="nw">${esc(staffName(p.case_officer))}</td></tr>`; }).join('') || '<tr><td colspan="11" class="empty">沒有符合條件的計畫</td></tr>';
   };
   const re = () => { PF = { q: $('#pq').value.trim(), y: $('#py').value, u: $('#pu').value, o: $('#po').value, s: $('#ps').value }; draw(); };
   ['#pq', '#py', '#pu', '#po', '#ps'].forEach(x => $(x).addEventListener('input', re));
@@ -269,7 +327,7 @@ async function exportOverview() {
     await loadXLSX();
     const rows = ovRows().filter(p => !SEL.size || SEL.has(p.code));
     const ws = XLSX.utils.json_to_sheet(rows.map(p => { const o = OV[p.code] || {}; return {
-      計畫編號: p.code, 計畫名稱: p.name, 年度: p.year, 主持人: p.pi_name, 員工代號: p.pi_emp, 單位: p.unit,
+      健康度: HEALTH[health(p).k][0], 健康度原因: health(p).why.join('、'), 計畫編號: p.code, 計畫名稱: p.name, 年度: p.year, 主持人: p.pi_name, 員工代號: p.pi_emp, 單位: p.unit,
       執行起日: p.start_roc, 執行迄日: p.end_roc, 展延期間: p.ext || '', 期中報告期限: o.interim_due, 期中報告: o.closed || o.interim_done ? '已繳' : '未繳',
       展延申請期限: o.ext_due, 展延申請: { pending: '審查中', approved: '已核准', rejected: '未核准' }[o.ext_status] || '',
       成果報告期限: o.final_due, 成果報告: o.closed ? '已結案' : o.final_sent ? '已繳' : '未繳', 是否逾期: o.overdue ? '是' : '否',
