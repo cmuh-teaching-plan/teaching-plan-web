@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>我的計畫｜全院教學研究計畫查詢系統</title><link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=1228e">
+<link rel="stylesheet" href="style.css?v=1230a">
 <style>
 .pj{margin-bottom:18px}
 .pj h3{margin:4px 0 10px;font-size:18px}
@@ -13,7 +13,7 @@
 .vabar{position:sticky;top:0;z-index:50;background:#7E57C2;color:#fff;padding:10px 20px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:14.5px}
 .vabar b{font-size:15px}.vabar a,.vabar button{margin-left:auto;background:#fff;color:#5B3E8F;border:0;border-radius:999px;padding:6px 16px;font:inherit;font-weight:700;cursor:pointer;text-decoration:none}
 body.viewas [data-up],body.viewas [data-ext],body.viewas [data-wd],body.viewas #newApp,body.viewas #nf .btn,body.viewas #pwBtn,body.viewas label.btn{display:none!important}
-</style><link rel="stylesheet" href="theme.css?v=1228e">
+</style><link rel="stylesheet" href="theme.css?v=1230a">
 </head><body>
 <header class="top"><div class="in">
   <a class="brand" href="pi.html">我的教學改進計畫</a>
@@ -24,6 +24,7 @@ body.viewas [data-up],body.viewas [data-ext],body.viewas [data-wd],body.viewas #
 </div></header>
 <main class="main">
   <div id="todo"></div>
+  <div id="docs"></div>
   <div id="apps"></div>
   <div class="card" style="margin-bottom:20px">
     <form id="nf" class="row" style="align-items:flex-end">
@@ -35,7 +36,8 @@ body.viewas [data-up],body.viewas [data-ext],body.viewas [data-wd],body.viewas #
   <div id="list"><div class="loading">載入中…</div></div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="common.js?v=1228e"></script>
+<script src="common.js?v=1230a"></script>
+<script src="docs.js?v=1230a"></script>
 <script>
 let ME;
 const AS = (new URLSearchParams(location.search).get('as') || '').trim().toUpperCase();   // 承辦人以主持人身分檢視
@@ -50,13 +52,14 @@ function due(label, s, isDone) {
 }
 async function financeBlock(code) {
   const [{ data: f }, { data: claims }] = await Promise.all([sb.rpc('pi_finance', { p_code: code }), sb.rpc('pi_finance_claims', { p_code: code })]);
-  if (!f || (!f.items.length && !(claims || []).length)) return '';
+  if (!f || (!f.items.length && !(claims || []).length)) { const l = docLinks('register') + docLinks('expense'); return l ? `<h4 class="sec-h">經費</h4><p class="muted" style="margin:0">教學部完成預算建檔後，這裡會顯示經費編列與核銷進度。</p>${l}` : ''; }
   const plan = f.items.reduce((a, i) => a + i.price * i.qty, 0), paid = Number(f.paid) || 0;
   const cap = Number(f.grant) || plan || 0, use = cap ? paid / cap : 0;
   const by = {}; (claims || []).forEach(c => by[c.item] = (by[c.item] || 0) + Number(c.amount));
   return `<h4 class="sec-h">我的計畫經費</h4>
     <div class="dl"><div>核定金額<b>${money(f.grant)} 元</b></div>${f.apply != null ? `<div>申請金額<b>${money(f.apply)} 元</b></div>` : ''}<div>編列合計<b>${money(plan)} 元</b></div><div>已核銷<b>${money(paid)} 元</b></div><div>剩餘<b class="${cap - paid < 0 ? 'neg' : ''}">${money(cap - paid)} 元</b></div></div>
-    <div class="hint">使用率 ${Math.round(use * 100)}%</div><div class="fbar" aria-hidden="true"><i class="${use > 1 ? 'red' : use >= .9 ? 'orange' : ''}" style="width:${Math.min(100, use * 100)}%"></i></div>
+    ${docLinks('expense')}
+    <div class="hint" style="margin-top:10px">使用率 ${Math.round(use * 100)}%</div><div class="fbar" aria-hidden="true"><i class="${use > 1 ? 'red' : use >= .9 ? 'orange' : ''}" style="width:${Math.min(100, use * 100)}%"></i></div>
     <details style="margin-top:10px"><summary class="linkbtn">各項目編列與核銷明細</summary>
       <div class="tw" style="margin-top:8px;box-shadow:none;border:1px solid var(--line)"><table><thead><tr><th>項目</th><th class="num">單價</th><th class="num">數量</th><th class="num">編列</th><th class="num">已核銷</th><th class="num">剩餘</th></tr></thead><tbody>
       ${f.items.map(i => { const pl = i.price * i.qty, pd = by[i.name] || 0; return `<tr><td>${esc(i.name)}</td><td class="num">${money(i.price)}</td><td class="num">${esc(i.qty)}</td><td class="num">${money(pl)}</td><td class="num">${money(pd)}</td><td class="num ${pl - pd < 0 ? 'neg' : ''}">${money(pl - pd)}</td></tr>`; }).join('')}
@@ -116,6 +119,7 @@ async function loadApps() {
   $('#apps').innerHTML = `<div class="card" style="margin-bottom:20px">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0;font-size:18px">我的申請</h2>${canApply ? `<button class="btn small" id="newApp">${draft ? '繼續填寫草稿' : '申請新計畫'}</button>` : ''}</div>
     <p class="hint" style="margin:6px 0 0">${cycleText(cyc)}</p>
+    ${docLinks('apply')}
     ${list.length ? list.map(card).join('') : `<p class="muted" style="margin:10px 0 0">${draft ? '您有一份尚未送出的申請草稿。' : '目前沒有申請紀錄。'}</p>`}
     <div id="wizBox" style="margin-top:16px" hidden></div></div>`;
   if ($('#newApp')) $('#newApp').onclick = async () => {
@@ -179,7 +183,8 @@ async function reportBlock(p, closed) {
     ${closed || VIEW ? '' : `<div class="row" style="margin-top:10px">
       ${midOk ? '' : `<button class="btn small" data-up="interim">上傳期中報告</button>`}
       <button class="btn small" data-up="final">上傳成果報告</button>
-      <span class="hint">PDF、Word、PowerPoint、Excel 或 ZIP，單檔 30 MB 以內</span></div>`}`;
+      <span class="hint">PDF、Word、PowerPoint、Excel 或 ZIP，單檔 30 MB 以內</span></div>`}
+    ${closed ? '' : (midOk ? '' : docLinks('interim')) + docLinks('final')}`;
 }
 function extBlock(p, closed) {
   const r = p.ext_request;
@@ -189,7 +194,7 @@ function extBlock(p, closed) {
   else if (r && r.status === 'rejected') st = `<p style="margin:0"><span class="pill bad">未核准</span> 申請延至 ${esc(r.end)}・${esc(r.note || '')}</p>`;
   const can = !VIEW && !closed && !(r && r.status === 'pending');
   if (!st && !can) return '';
-  return `<h4 class="sec-h">展延申請</h4>${st}${can ? `<div class="row" style="margin-top:10px"><button class="btn small ghost" data-ext="1">申請展延</button></div>` : ''}`;
+  return `<h4 class="sec-h">展延申請</h4>${st}${can ? `<div class="row" style="margin-top:10px"><button class="btn small ghost" data-ext="1">申請展延</button></div>${docLinks('extend')}` : ''}`;
 }
 const eff = (p) => TODO.find(x => x.code === p.code) || { interim_due: p.interim_due, final_due: p.final_due, mid_done: done(p.mid_done) };
 async function projectCard(p, unread) {
@@ -324,6 +329,7 @@ $('#list').addEventListener('toggle', e => {
       d.close(); toast('密碼已更新');
     };
   };
+  await loadDocs(); $('#docs').innerHTML = docsCard(); bindDocsCard();
   await loadTodo(); await loadProjects(); loadApps();
 })();
 </script></body></html>
