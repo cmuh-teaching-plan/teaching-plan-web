@@ -111,28 +111,172 @@ const fileSize = (n) => n == null ? '' : n > 1048576 ? (n / 1048576).toFixed(1) 
 const when = (t) => t ? new Date(t).toLocaleString('zh-TW', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
 /* ---------- 留言串（計畫內）：canPost=false 時唯讀 ---------- */
+/* ---------- 留言：功能列、貼上截圖、附件 ---------- */
+const CHAT_OK = /\.(pdf|docx?|pptx?|xlsx?|zip|png|jpe?g|gif|webp)$/i;
+const isImg = (n) => /\.(png|jpe?g|gif|webp)$/i.test(n || '');
+// 留言內文：只支援 **粗體**、條列（- ）、編號（1. ）與網址，一律先轉義，不存 HTML
+function richText(t) {
+  const inline = (x) => esc(x).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+    .replace(/(https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?，。；：！？）)])/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+  const out = []; let list = null;
+  String(t || '').split('\n').forEach(line => {
+    const ul = /^\s*[-•]\s+(.*)$/.exec(line), ol = /^\s*\d+[.、]\s+(.*)$/.exec(line);
+    const kind = ul ? 'ul' : ol ? 'ol' : null;
+    if (kind) { if (!list || list.k !== kind) { if (list) out.push(`</${list.k}>`); list = { k: kind }; out.push(`<${kind}>`); } out.push(`<li>${inline((ul || ol)[1])}</li>`); return; }
+    if (list) { out.push(`</${list.k}>`); list = null; }
+    out.push(inline(line) + '<br>');
+  });
+  if (list) out.push(`</${list.k}>`);
+  return out.join('').replace(/(<br>)+$/, '');
+}
+// 截圖壓縮：長邊超過 1920 或超過 1.5 MB 才處理；GIF 不動
+async function shrinkImage(file, named) {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return file;
+  const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+  const rename = (f, ext) => new File([f], named ? `截圖_${stamp}.${ext}` : file.name.replace(/\.[^.]+$/, '') + '.' + ext, { type: f.type });
+  let bmp; try { bmp = await createImageBitmap(file); } catch (_) { return file; }
+  const big = Math.max(bmp.width, bmp.height), k = big > 1920 ? 1920 / big : 1;
+  if (k === 1 && file.size <= 1.5 * 1048576) return named ? rename(file, file.type === 'image/jpeg' ? 'jpg' : 'png') : file;
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = (type, q) => new Promise(r => c.toBlob(r, type, q));
+  let out = file.type === 'image/png' ? await blob('image/png') : null;
+  if (!out || out.size > 1.5 * 1048576) { out = await blob('image/jpeg', 0.85); return rename(out, 'jpg'); }
+  return rename(out, 'png');
+}
+async function uploadChatFile(code, file) {
+  if (!CHAT_OK.test(file.name)) throw new Error(`「${file.name}」格式不支援，可傳圖片、PDF、Word、PowerPoint、Excel 或 ZIP`);
+  if (file.size > 30 * 1024 * 1024) throw new Error(`「${file.name}」超過 30 MB`);
+  const ext = file.name.split('.').pop().toLowerCase();
+  const path = `${code}/${crypto.randomUUID()}.${ext}`;
+  const type = file.type || (isImg(file.name) ? 'image/' + (ext === 'jpg' ? 'jpeg' : ext) : 'application/octet-stream');
+  const { error: e1 } = await sb.storage.from('reports').upload(path, file, { contentType: type, upsert: false });
+  if (e1) throw new Error(/mime|type/i.test(e1.message) ? `「${file.name}」格式不支援` : errText(e1));
+  const { data, error: e2 } = await sb.from('uploads').insert({ project_code: code, kind: 'chat', storage_path: path, file_name: file.name, size_bytes: file.size }).select('id').single();
+  if (e2) throw new Error(errText(e2));
+  return data.id;
+}
+
 async function messageThread(box, code, { canPost = true, onRead, markRead = true, mineRole = null } = {}) {
   box.innerHTML = '<div class="loading">載入留言…</div>';
-  const { data, error } = await sb.from('messages').select('id,author_name,author_role,author_uid,body,created_at').eq('project_code', code).order('id');
+  const { data, error } = await sb.from('messages').select('id,author_name,author_role,author_uid,body,attachments,created_at').eq('project_code', code).order('id');
   if (error) { box.innerHTML = `<div class="err">${esc(errText(error))}</div>`; return; }
   const { data: { session } } = await sb.auth.getSession();
   const me = session?.user?.id;
+  // 附件：一次取回所有檔案資料與圖片縮圖連結
+  const ids = [...new Set(data.flatMap(m => m.attachments || []))];
+  const files = {};
+  if (ids.length) {
+    const { data: ups } = await sb.from('uploads').select('id,file_name,size_bytes,storage_path').in('id', ids);
+    (ups || []).forEach(u => files[u.id] = u);
+    const imgs = (ups || []).filter(u => isImg(u.file_name));
+    if (imgs.length) {
+      const { data: urls } = await sb.storage.from('reports').createSignedUrls(imgs.map(u => u.storage_path), 1800);
+      (urls || []).forEach((r, i) => { if (r && r.signedUrl) imgs[i].url = r.signedUrl; });
+    }
+  }
+  const attHtml = (m) => {
+    const list = (m.attachments || []).map(id => files[id]).filter(Boolean);
+    if (!list.length) return '';
+    const im = list.filter(u => isImg(u.file_name) && u.url), fs = list.filter(u => !(isImg(u.file_name) && u.url));
+    return `${im.length ? `<div class="mimgs">${im.map(u => `<a href="${esc(u.url)}" target="_blank" rel="noopener" title="點一下看原圖"><img src="${esc(u.url)}" alt="${esc(u.file_name)}" loading="lazy"></a>`).join('')}</div>` : ''}
+      ${fs.length ? `<div class="mfiles">${fs.map(u => `<button type="button" class="mfile" data-mdl="${esc(u.storage_path)}" data-nm="${esc(u.file_name)}">📎 ${esc(u.file_name)}<span>${fileSize(u.size_bytes)}</span></button>`).join('')}</div>` : ''}`;
+  };
+  const tid = 'mt-' + String(code).replace(/[^\w-]/g, '');
   box.innerHTML = `<div class="msgs" role="log" aria-live="polite">${data.length ? data.map(m => `
       <div class="msg ${m.author_role === 'system' ? 'sys' : (mineRole ? m.author_role === mineRole : m.author_uid === me) ? 'mine' : ''}">
         <div class="mh"><b>${esc(m.author_role === 'system' ? '系統通知' : m.author_name || '')}</b>${m.author_role === 'system' && m.author_name ? `<span>（${esc(m.author_name)}）</span>` : m.author_role === 'staff' ? '<span>教學部</span>' : m.author_role === 'pi' ? '<span>計畫主持人</span>' : ''}<time>${when(m.created_at)}</time></div>
-        <div class="mb">${esc(m.body)}</div></div>`).join('') : '<p class="muted" style="margin:0">還沒有留言。</p>'}</div>
-    ${canPost ? `<form class="mf"><label class="sr" for="mt-${esc(code)}">留言內容</label><textarea id="mt-${esc(code)}" rows="2" maxlength="4000" placeholder="輸入留言…"></textarea><button class="btn">送出</button></form><div class="err" role="alert"></div>` : ''}`;
+        ${m.body ? `<div class="mb rich">${richText(m.body)}</div>` : ''}${attHtml(m)}</div>`).join('') : '<p class="muted" style="margin:0">還沒有留言。有問題可以直接在下方留言，教學部會在這裡回覆。</p>'}</div>
+    ${canPost ? `<form class="mf2" novalidate>
+      <div class="ctools" role="toolbar" aria-label="留言工具">
+        <button type="button" data-fmt="b" title="粗體（Ctrl+B）"><b>B</b> 粗體</button>
+        <button type="button" data-fmt="ul" title="條列">• 條列</button>
+        <button type="button" data-fmt="ol" title="編號">1. 編號</button>
+        <button type="button" data-fmt="link" title="插入連結">🔗 連結</button>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" data-fmt="img" title="插入圖片">🖼 圖片</button>
+        <button type="button" data-fmt="file" title="附加檔案">📎 附件</button>
+        <span class="chint">可直接 Ctrl+V 貼上截圖</span>
+      </div>
+      <label class="sr" for="${tid}">留言內容</label>
+      <textarea id="${tid}" rows="3" maxlength="4000" placeholder="輸入留言…（Ctrl+Enter 送出）"></textarea>
+      <div class="cpend" hidden></div>
+      <div class="cfoot"><span class="hint">圖片會自動壓縮；每則最多 6 個附件，單檔 30 MB 內</span><button class="btn">送出</button></div>
+      <input type="file" hidden multiple data-pick="img" accept="image/png,image/jpeg,image/gif,image/webp">
+      <input type="file" hidden multiple data-pick="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.zip,.png,.jpg,.jpeg,.gif,.webp">
+    </form><div class="err" role="alert"></div>` : ''}`;
   const list = box.querySelector('.msgs'); list.scrollTop = list.scrollHeight;
+  list.querySelectorAll('img').forEach(i => i.addEventListener('load', () => { list.scrollTop = list.scrollHeight; }, { once: true }));
+  box.querySelectorAll('[data-mdl]').forEach(b => b.onclick = () => downloadFile(b.dataset.mdl, b.dataset.nm));
   if (markRead) { await sb.rpc('mark_read', { p_code: code }); onRead && onRead(); }
   if (!canPost) return;
-  box.querySelector('.mf').onsubmit = async (e) => {
-    e.preventDefault();
-    const t = box.querySelector('textarea'), body = t.value.trim(); if (!body) return;
-    const btn = box.querySelector('.mf .btn'); btn.disabled = true;
-    const { error } = await sb.from('messages').insert({ project_code: code, body });
-    btn.disabled = false;
-    if (error) { box.querySelector('.err').textContent = errText(error); return; }
-    messageThread(box, code, { canPost, onRead });
+
+  const form = box.querySelector('.mf2'), ta = form.querySelector('textarea'), pend = form.querySelector('.cpend'), err = box.querySelector('.err');
+  let pending = [];
+  const drawPend = () => {
+    pend.hidden = !pending.length;
+    pend.innerHTML = pending.map((p, i) => p.url
+      ? `<span class="pimg"><img src="${p.url}" alt=""><button type="button" data-rm="${i}" aria-label="移除 ${esc(p.f.name)}">×</button></span>`
+      : `<span class="pfile">📎 ${esc(p.f.name)} <small>${fileSize(p.f.size)}</small><button type="button" data-rm="${i}" aria-label="移除 ${esc(p.f.name)}">×</button></span>`).join('');
+  };
+  const addFiles = async (fl, fromPaste) => {
+    err.textContent = '';
+    for (const f0 of fl) {
+      if (pending.length >= 6) { err.textContent = '每則留言最多 6 個附件'; break; }
+      const f = isImg(f0.name) || /^image\//.test(f0.type) ? await shrinkImage(f0, fromPaste || /^image\.(png|jpe?g)$/i.test(f0.name)) : f0;
+      if (!CHAT_OK.test(f.name)) { err.textContent = `「${f.name}」格式不支援，可傳圖片、PDF、Word、PowerPoint、Excel 或 ZIP`; continue; }
+      if (f.size > 30 * 1048576) { err.textContent = `「${f.name}」超過 30 MB`; continue; }
+      pending.push({ f, url: isImg(f.name) ? URL.createObjectURL(f) : null });
+    }
+    drawPend();
+  };
+  pend.onclick = (e) => { const b = e.target.closest('[data-rm]'); if (!b) return; const p = pending.splice(+b.dataset.rm, 1)[0]; p.url && URL.revokeObjectURL(p.url); drawPend(); };
+  const wrap = (before, after, ph) => {
+    const s0 = ta.selectionStart, s1 = ta.selectionEnd, sel = ta.value.slice(s0, s1) || ph;
+    ta.setRangeText(before + sel + after, s0, s1, 'end');
+    if (sel === ph) { ta.selectionStart = s0 + before.length; ta.selectionEnd = s0 + before.length + sel.length; }
+    ta.focus();
+  };
+  const prefix = (fn) => {
+    const v = ta.value, s0 = v.lastIndexOf('\n', ta.selectionStart - 1) + 1, e0 = ta.selectionEnd, e1 = v.indexOf('\n', e0) < 0 ? v.length : v.indexOf('\n', e0);
+    const lines = v.slice(s0, e1).split('\n').map((l, i) => fn(l.replace(/^\s*([-•]|\d+[.、])\s+/, ''), i));
+    ta.setRangeText(lines.join('\n'), s0, e1, 'end'); ta.focus();
+  };
+  form.querySelector('.ctools').onclick = (e) => {
+    const b = e.target.closest('[data-fmt]'); if (!b) return;
+    const k = b.dataset.fmt;
+    if (k === 'b') wrap('**', '**', '粗體文字');
+    else if (k === 'ul') prefix(l => '- ' + l);
+    else if (k === 'ol') prefix((l, i) => `${i + 1}. ` + l);
+    else if (k === 'link') { const u = prompt('請輸入網址（https:// 開頭）', 'https://'); if (u && /^https?:\/\/\S+$/.test(u.trim())) wrap(' ' + u.trim() + ' ', '', ''); else if (u && u !== 'https://') toast('網址要以 http:// 或 https:// 開頭'); }
+    else form.querySelector(`[data-pick="${k}"]`).click();
+  };
+  form.querySelectorAll('[data-pick]').forEach(inp => inp.onchange = () => { addFiles([...inp.files]); inp.value = ''; });
+  ta.addEventListener('paste', (e) => {
+    const fl = [...(e.clipboardData?.files || [])];
+    if (fl.length) { e.preventDefault(); addFiles(fl, true); }
+  });
+  ta.addEventListener('dragover', (e) => { e.preventDefault(); ta.classList.add('drop'); });
+  ta.addEventListener('dragleave', () => ta.classList.remove('drop'));
+  ta.addEventListener('drop', (e) => { e.preventDefault(); ta.classList.remove('drop'); addFiles([...e.dataTransfer.files]); });
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); }
+    if (e.key.toLowerCase() === 'b' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); wrap('**', '**', '粗體文字'); }
+  });
+  form.onsubmit = async (e) => {
+    e.preventDefault(); err.textContent = '';
+    const body = ta.value.trim();
+    if (!body && !pending.length) { err.textContent = '請輸入留言或加入附件'; return; }
+    const btn = form.querySelector('.btn'); btn.disabled = true;
+    try {
+      const att = [];
+      for (const [i, p] of pending.entries()) { btn.textContent = `上傳附件 ${i + 1}／${pending.length}…`; att.push(await uploadChatFile(code, p.f)); }
+      btn.textContent = '送出中…';
+      const { error } = await sb.from('messages').insert({ project_code: code, body, attachments: att });
+      if (error) throw new Error(errText(error));
+      pending.forEach(p => p.url && URL.revokeObjectURL(p.url));
+      messageThread(box, code, { canPost, onRead, markRead, mineRole });
+    } catch (x) { err.textContent = x.message; btn.disabled = false; btn.textContent = '送出'; }
   };
 }
 

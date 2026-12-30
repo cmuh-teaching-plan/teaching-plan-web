@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>教學部後台｜全院教學研究計畫查詢系統</title><link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=1230a">
+<link rel="stylesheet" href="style.css?v=1230b">
 <style>
 .filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin:0 0 14px}
 @media (max-width:700px){.filters{grid-template-columns:1fr}}
@@ -15,7 +15,7 @@
 .pv{max-height:46vh}
 td.bad{color:var(--red);font-weight:700}
 .detail{font-size:12.5px;color:var(--onv);max-width:420px;word-break:break-all}
-</style><link rel="stylesheet" href="theme.css?v=1230a">
+</style><link rel="stylesheet" href="theme.css?v=1230b">
 </head><body>
 <header class="top"><div class="in">
   <a class="brand" href="staff.html">教學部後台・教學改進計畫</a>
@@ -54,10 +54,10 @@ td.bad{color:var(--red);font-weight:700}
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="common.js?v=1230a"></script>
-<script src="mail.js?v=1230a"></script>
-<script src="docs.js?v=1230a"></script>
-<script src="roster-match.js?v=1230a"></script>
+<script src="common.js?v=1230b"></script>
+<script src="mail.js?v=1230b"></script>
+<script src="docs.js?v=1230b"></script>
+<script src="roster-match.js?v=1230b"></script>
 <script>
 let ME, STAFF = [], PROJ = [], SCORE_CTX = null;
 const staffName = id => { const s = STAFF.find(x => x.user_id === id); return s ? s.name + (s.active ? '' : '（已停用）') : '—'; };

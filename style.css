@@ -204,3 +204,34 @@ b.newtag{margin-left:0}
 .doclink:hover{border-color:var(--outline)}.doclink .ft{min-width:38px;height:18px;font-size:10px}
 .files .ft{margin-top:2px}
 .linkbtn:disabled{opacity:.3;cursor:default;text-decoration:none}
+/* 留言加強 */
+.msg .mb.rich{white-space:normal}.msg .mb.rich ul,.msg .mb.rich ol{margin:4px 0;padding-left:22px}.msg .mb.rich a{word-break:break-all}
+.mimgs{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.mimgs img{display:block;max-height:180px;max-width:min(320px,100%);border-radius:10px;border:1px solid var(--line);background:#fff}
+.mfiles{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.mfile{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 12px;font:inherit;font-size:13px;cursor:pointer;color:var(--on)}.mfile span{color:var(--onv);margin-left:6px;font-size:12px}
+.mf2{margin-top:12px}
+.ctools{display:flex;gap:4px;align-items:center;flex-wrap:wrap;padding:6px;border:1.5px solid var(--line);border-bottom:0;border-radius:12px 12px 0 0;background:#F5F8FB}
+.ctools button{border:1px solid transparent;background:none;border-radius:8px;padding:4px 10px;font:inherit;font-size:13px;cursor:pointer;color:var(--on)}.ctools button:hover,.ctools button:focus-visible{background:#fff;border-color:var(--line)}
+.ctools .sep{width:1px;height:18px;background:var(--line);margin:0 4px}
+.ctools .chint{margin-left:auto;font-size:12px;color:var(--onv);padding-right:6px}
+.mf2 textarea{border-radius:0 0 12px 12px;resize:vertical;min-height:84px}
+.mf2 textarea.drop{border-color:var(--p40);background:#F5F8FB}
+.cpend{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.pimg{position:relative}.pimg img{display:block;height:72px;max-width:140px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.pimg button,.pfile button{border:0;background:#334E68;color:#fff;width:20px;height:20px;border-radius:50%;font-size:13px;line-height:20px;padding:0;cursor:pointer}
+.pimg button{position:absolute;top:-6px;right:-6px}
+.pfile{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 12px;font-size:13px;background:#fff}.pfile small{color:var(--onv)}
+.cfoot{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-top:8px;flex-wrap:wrap}
+@media (max-width:600px){.ctools .chint{display:none}.ctools button{padding:4px 7px}}
+/* 計畫卡片：留言入口 */
+.pjhead{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+.chatbtn{display:inline-flex;gap:6px;align-items:center;border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:6px 14px;font:inherit;font-size:14px;font-weight:700;color:var(--on);cursor:pointer;white-space:nowrap}
+.chatbtn:hover{border-color:var(--outline)}.chatbtn.has{border-color:#C25E00;background:#FFF7EE}
+details.chat{margin-top:22px;border:1px solid var(--line);border-radius:14px;padding:12px 16px;background:#FAFBFC}
+details.chat>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px}
+details.chat>summary::-webkit-details-marker{display:none}
+details.chat>summary::after{content:'展開 ▼';margin-left:auto;font-size:13px;font-weight:400;color:var(--onv)}
+details.chat[open]>summary::after{content:'收合 ▲'}
+details.chat>summary small{font-weight:400;font-size:13px;color:var(--onv)}
+details.chat>summary{flex-wrap:wrap}details.chat>summary small{order:3;flex-basis:100%;margin-top:2px}
+details.chat>summary::after{white-space:nowrap}
