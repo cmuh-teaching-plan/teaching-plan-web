@@ -113,7 +113,7 @@ async function loadDash() {
     ${watch.length ? `<div class="card" style="margin-top:14px;padding:14px 18px"><h3 style="margin:0 0 8px;font-size:16px">需要關注的計畫（點一下開啟）</h3>
       <ul class="todo" id="watch">${watch.map(({ p, h }) => `<li tabindex="0" role="button" data-code="${esc(p.code)}" style="cursor:pointer">${healthPill(h)}<b>${esc(p.code)}</b><span>${esc(p.pi_name || '')}・${esc(h.why.join('、'))}</span>
         <span class="muted" style="margin-left:auto;font-size:12.5px">${esc(staffName(p.case_officer))}</span></li>`).join('')}</ul>
-      ${hc('red') + hc('yellow') > watch.length ? `<button class="linkbtn" data-go="yellow" style="margin-top:8px">查看全部 ${hc('red') + hc('yellow')} 件 →</button>` : ''}</div>` : ''}
+      ${hc('red') + hc('yellow') > watch.length ? `<button class="linkbtn" data-go="attn" style="margin-top:8px">查看全部 ${hc('red') + hc('yellow')} 件 →</button>` : ''}</div>` : ''}
     <h2 style="margin:26px 0 12px;font-size:20px">計畫流程</h2>
     <div class="flow">${stages.map(([t, n, go], i) => `<button type="button" class="fstep s${i + 1}" data-go="${go}"><b>${n}</b><span>${t}</span></button>`).join('<i class="farr" aria-hidden="true">›</i>')}</div>
     <p class="hint" style="margin:6px 0 0">前三段是今年送出、尚未核定的申請案；後兩段是已核定的計畫。點一下會開啟對應的清單。</p>
@@ -214,7 +214,7 @@ async function exportBackup() {
 /* ---------- 計畫 ---------- */
 /* ---------- 計畫總覽：篩選、勾選、批次作業、匯出、新增 ---------- */
 let OV = {}, UNREAD = {}, PF = { q: '', y: '', u: '', o: '', s: '' }, SEL = new Set();
-const OV_STATUS = [['', '全部狀態'], ['red', '健康度：異常'], ['yellow', '健康度：注意'], ['green', '健康度：正常'], ['open', '執行中（全部）'], ['overdue', '有逾期'], ['pending', '待審展延'], ['upl', '有待收件檔案'], ['unread', '有未讀留言'], ['ext', '展延中'], ['running', '執行中（無逾期）'], ['done', '已結案']];
+const OV_STATUS = [['', '全部狀態'], ['attn', '健康度：異常＋注意'], ['red', '健康度：異常'], ['yellow', '健康度：注意'], ['green', '健康度：正常'], ['open', '執行中（全部）'], ['overdue', '有逾期'], ['pending', '待審展延'], ['upl', '有待收件檔案'], ['unread', '有未讀留言'], ['ext', '展延中'], ['running', '執行中（無逾期）'], ['done', '已結案']];
 async function loadOverviewData() {
   const [{ data: ov }, { data: un }, { data: fin }] = await Promise.all([sb.rpc('overview_rows'), sb.rpc('my_unread'), sb.rpc('finance_overview')]);
   OV = Object.fromEntries((ov || []).map(r => [r.code, r]));
@@ -262,6 +262,7 @@ function ovRows() {
       case 'unread': return UNREAD[p.code] > 0; case 'ext': return !!p.ext && !o.closed; case 'running': return !o.closed && !o.overdue;
       case 'done': return o.closed; case 'open': return !o.closed;
       case 'red': case 'yellow': case 'green': return health(p).k === PF.s;
+      case 'attn': return ['red', 'yellow'].includes(health(p).k);
       default: return true;
     }
   });
